@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from portscanner.cli import export
-from portscanner.scanner import parse_ports, scan
+from portscanner.scanner import expand_targets, parse_ports, scan, scan_many
 
 
 class FakeService:
@@ -73,11 +73,81 @@ class ScanTest(unittest.TestCase):
             out = Path(tmp) / "r.json"
             export(report, out)
             data = json.loads(out.read_text(encoding="utf-8"))
-        self.assertEqual(data["open_ports"][0]["port"], self.service.port)
+        self.assertEqual(data["hosts_scanned"], 1)
+        self.assertEqual(data["hosts"][0]["open_ports"][0]["port"], self.service.port)
 
     def test_unknown_host(self):
         with self.assertRaises(ValueError):
             scan("host.invalid", [80])
+
+    def test_counts_closed_and_open(self):
+        report = scan("127.0.0.1", [self.service.port, free_port()], threads=2, timeout=0.5)
+        self.assertEqual(len(report.open_ports), 1)
+        self.assertEqual(report.closed + report.filtered, 1)
+
+
+class ExpandTargetsTest(unittest.TestCase):
+    def test_cidr_excludes_network_and_broadcast(self):
+        self.assertEqual(expand_targets("192.168.1.0/30"), ["192.168.1.1", "192.168.1.2"])
+
+    def test_single_host_cidr(self):
+        self.assertEqual(expand_targets("10.0.0.5/32"), ["10.0.0.5"])
+
+    def test_non_strict_cidr(self):
+        # 192.168.1.77/30 est accepté et ramené au réseau 192.168.1.76/30
+        self.assertEqual(expand_targets("192.168.1.77/30"), ["192.168.1.77", "192.168.1.78"])
+
+    def test_mixed_list_and_dedup(self):
+        self.assertEqual(
+            expand_targets("example.com, 10.0.0.1, 10.0.0.0/30"),
+            ["example.com", "10.0.0.1", "10.0.0.2"],
+        )
+
+    def test_invalid_cidr(self):
+        with self.assertRaises(ValueError):
+            expand_targets("10.0.0.0/33")
+
+    def test_too_many_hosts(self):
+        with self.assertRaises(ValueError):
+            expand_targets("10.0.0.0/8")
+        with self.assertRaises(ValueError):
+            expand_targets("10.0.0.0/24", max_hosts=100)
+
+    def test_empty(self):
+        with self.assertRaises(ValueError):
+            expand_targets(" , ")
+
+
+class ScanManyTest(unittest.TestCase):
+    def setUp(self):
+        self.service = FakeService()
+
+    def tearDown(self):
+        self.service.close()
+
+    def test_scans_each_host_of_a_network(self):
+        # 127.0.0.0/30 -> 127.0.0.1 (notre faux service) et 127.0.0.2 (rien)
+        reports = scan_many(expand_targets("127.0.0.0/30"), [self.service.port], threads=4, timeout=0.5)
+        by_ip = {r.ip: r for r in reports}
+        self.assertEqual(set(by_ip), {"127.0.0.1", "127.0.0.2"})
+        self.assertEqual([p.port for p in by_ip["127.0.0.1"].open_ports], [self.service.port])
+        self.assertEqual(by_ip["127.0.0.2"].open_ports, [])
+
+    def test_unresolvable_targets_are_skipped(self):
+        errors = []
+        reports = scan_many(
+            ["host.invalid", "127.0.0.1"], [self.service.port], threads=2, timeout=0.5,
+            on_error=lambda target, msg: errors.append(target),
+        )
+        self.assertEqual([r.ip for r in reports], ["127.0.0.1"])
+        self.assertEqual(errors, ["host.invalid"])
+
+    def test_many_jobs_with_few_threads(self):
+        # 40 tâches pour 2 threads (limite de 8 en vol) : vérifie que la file bornée traite tout
+        ports = sorted({self.service.port} | {free_port() for _ in range(39)})
+        report = scan_many(["127.0.0.1"], ports, threads=2, timeout=0.1, banner=False)[0]
+        self.assertEqual(len(report.open_ports) + report.closed + report.filtered, len(ports))
+        self.assertEqual([p.port for p in report.open_ports], [self.service.port])
 
 
 if __name__ == "__main__":
