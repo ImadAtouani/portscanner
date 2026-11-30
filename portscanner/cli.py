@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import csv
+import ipaddress
 import json
 import sys
+import time
 from pathlib import Path
 
 from . import __version__
-from .scanner import ScanReport, parse_ports, scan
+from .scanner import PortResult, ScanReport, expand_targets, parse_ports, scan_many
 
 TOP_PORTS = "21,22,23,25,53,80,110,111,135,139,143,443,445,993,995,1723,3306,3389,5900,8080"
 
@@ -24,7 +26,11 @@ def build_parser() -> argparse.ArgumentParser:
         prog="portscanner",
         description="Scanner de ports TCP multithreadé avec récupération de bannières.",
     )
-    p.add_argument("target", help="Hôte ou adresse IP à scanner (ex : 127.0.0.1)")
+    p.add_argument(
+        "target",
+        help="Cible(s) : hôte, IP, réseau CIDR (ex : 192.168.1.0/24) "
+             "ou liste séparée par des virgules",
+    )
     p.add_argument("-p", "--ports", default=TOP_PORTS,
                    help="Ports à scanner : '22,80,443' ou '1-1024' (défaut : top 20)")
     p.add_argument("-t", "--threads", type=int, default=100, help="Nombre de threads (défaut : 100)")
@@ -36,30 +42,56 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def print_report(report: ScanReport) -> None:
-    print(f"\nRésultats pour {report.target} ({report.ip}) — {report.duration:.2f}s\n")
-    if not report.open_ports:
-        print("Aucun port ouvert trouvé.")
-        return
+def print_host(report: ScanReport) -> None:
+    name = report.ip if report.target == report.ip else f"{report.target} ({report.ip})"
+    print(f"\n── {name}")
     print(f"{'PORT':<8}{'ÉTAT':<8}{'SERVICE':<14}BANNIÈRE")
-    print("-" * 60)
     for r in report.open_ports:
         print(f"{r.port:<8}{r.state:<8}{r.service:<14}{r.banner}")
-    closed = sum(1 for r in report.results if r.state == "closed")
-    filtered = sum(1 for r in report.results if r.state == "filtered")
-    print(f"\n{len(report.open_ports)} ouvert(s), {closed} fermé(s), {filtered} filtré(s)")
 
 
-def export(report: ScanReport, path: Path) -> None:
+def print_summary(reports: list[ScanReport], duration: float) -> None:
+    up = [r for r in reports if r.open_ports]
+    for report in sorted(up, key=lambda r: _sort_key(r.ip)):
+        print_host(report)
+    if not up:
+        print("\nAucun port ouvert trouvé.")
+    total_open = sum(len(r.open_ports) for r in reports)
+    closed = sum(r.closed for r in reports)
+    filtered = sum(r.filtered for r in reports)
+    print(
+        f"\n{len(reports)} hôte(s) scanné(s), {len(up)} avec des ports ouverts — "
+        f"{total_open} ouvert(s), {closed} fermé(s), {filtered} filtré(s) en {duration:.2f}s"
+    )
+
+
+def _sort_key(ip: str):
+    """Tri numérique des IP (10.0.0.2 avant 10.0.0.10)."""
+    try:
+        addr = ipaddress.ip_address(ip)
+        return (addr.version, int(addr))
+    except ValueError:
+        return (99, 0)
+
+
+def export(reports: ScanReport | list[ScanReport], path: Path) -> None:
+    if isinstance(reports, ScanReport):
+        reports = [reports]
     suffix = path.suffix.lower()
     if suffix == ".json":
-        path.write_text(json.dumps(report.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
+        data = {
+            "tool": f"portscanner {__version__}",
+            "hosts_scanned": len(reports),
+            "hosts": [r.to_dict() for r in sorted(reports, key=lambda r: _sort_key(r.ip))],
+        }
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     elif suffix == ".csv":
         with path.open("w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
             writer.writerow(["target", "ip", "port", "state", "service", "banner"])
-            for r in report.open_ports:
-                writer.writerow([report.target, report.ip, r.port, r.state, r.service, r.banner])
+            for report in sorted(reports, key=lambda r: _sort_key(r.ip)):
+                for r in report.open_ports:
+                    writer.writerow([report.target, report.ip, r.port, r.state, r.service, r.banner])
     else:
         raise ValueError("Format d'export non supporté (utilisez .json ou .csv)")
     print(f"Rapport exporté vers {path}")
@@ -83,29 +115,38 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         ports = parse_ports(args.ports)
+        targets = expand_targets(args.target)
     except ValueError as exc:
         print(f"Erreur : {exc}", file=sys.stderr)
         return 2
 
-    def live(result):
+    def live(report: ScanReport, result: PortResult) -> None:
         if args.verbose and result.state == "open":
-            print(f"[+] {result.port}/tcp ouvert {result.banner}")
+            print(f"[+] {report.ip}:{result.port}/tcp ouvert {result.banner}")
 
-    print(f"Scan de {len(ports)} port(s) sur {args.target} avec {args.threads} threads...")
+    def on_error(target: str, message: str) -> None:
+        print(f"[!] {message} — cible ignorée", file=sys.stderr)
+
+    print(
+        f"Scan de {len(ports)} port(s) sur {len(targets)} cible(s) "
+        f"(jusqu'à {len(ports) * len(targets)} tests) avec {args.threads} threads..."
+    )
+    start = time.perf_counter()
     try:
-        report = scan(args.target, ports, threads=args.threads, timeout=args.timeout,
-                      banner=not args.no_banner, on_result=live)
-    except ValueError as exc:
-        print(f"Erreur : {exc}", file=sys.stderr)
-        return 2
+        reports = scan_many(targets, ports, threads=args.threads, timeout=args.timeout,
+                            banner=not args.no_banner, on_result=live, on_error=on_error)
     except KeyboardInterrupt:
         print("\nScan interrompu.", file=sys.stderr)
         return 130
 
-    print_report(report)
+    if not reports:
+        print("Erreur : aucune cible n'a pu être résolue.", file=sys.stderr)
+        return 2
+
+    print_summary(reports, time.perf_counter() - start)
     if args.output:
         try:
-            export(report, args.output)
+            export(reports, args.output)
         except ValueError as exc:
             print(f"Erreur : {exc}", file=sys.stderr)
             return 2
