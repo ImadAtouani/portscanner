@@ -1,6 +1,6 @@
 # 🔍 PortScanner
 
-![CI](https://github.com/<votre-pseudo>/portscanner/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/ImadAtouani/portscanner/actions/workflows/ci.yml/badge.svg)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
@@ -21,7 +21,7 @@ Scanner de ports **TCP multithreadé** écrit en Python pur (aucune dépendance)
 ## 🚀 Installation
 
 ```bash
-git clone https://github.com/<votre-pseudo>/portscanner.git
+git clone https://github.com/ImadAtouani/portscanner.git
 cd portscanner
 pip install -e .
 ```
