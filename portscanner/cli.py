@@ -65,7 +65,19 @@ def export(report: ScanReport, path: Path) -> None:
     print(f"Rapport exporté vers {path}")
 
 
+def safe_console() -> None:
+    """Évite un crash si la console ne sait pas afficher un caractère (ex : cp1252 sous Windows).
+
+    Les bannières viennent du réseau et peuvent contenir n'importe quoi :
+    les caractères non affichables sont remplacés par '?' au lieu de planter.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+
+
 def main(argv: list[str] | None = None) -> int:
+    safe_console()
     args = build_parser().parse_args(argv)
     print(DISCLAIMER)
 
