@@ -2,6 +2,17 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [0.3.0] - 2026-12-01
+
+### Ajouté
+- **Découverte d'hôtes (ping sweep)** avec `-d/--discover` : seuls les hôtes actifs sont scannés.
+- `--ping-only` : liste les hôtes actifs sans scanner leurs ports (export JSON/CSV possible).
+- `--discover-method` : `icmp`, `tcp` ou `icmp,tcp` (défaut).
+- ICMP via la commande système `ping` (aucun droit administrateur requis), avec détection
+  fiable des réponses par « TTL= » (le code de retour de `ping` sous Windows est trompeur).
+- TCP ping : un port ouvert **ou fermé** (RST) prouve que l'hôte existe, utile quand l'ICMP est filtré.
+- Module `portscanner.discovery` et 16 nouveaux tests.
+
 ## [0.2.0] - 2026-11-30
 
 ### Ajouté

@@ -19,6 +19,7 @@ Scanner de ports **TCP multithreadé** écrit en Python pur (aucune dépendance)
 - Support IPv4, IPv6 et noms d'hôte
 - **Scan de réseaux entiers** en notation CIDR (`192.168.1.0/24`) et listes de cibles
 - Mémoire maîtrisée : file de tâches bornée, même pour des milliers d'hôtes
+- **Découverte d'hôtes (ping sweep)** par ICMP et TCP, sans droits administrateur
 
 ## 🚀 Installation
 
@@ -47,6 +48,12 @@ portscanner 192.168.1.0/24 -p 22,80,443 --timeout 0.5 -t 300 -o reseau.csv
 
 # Plusieurs cibles mélangées
 portscanner 10.0.0.5,10.0.0.0/29,monserveur.local -p 1-1024
+
+# Ping sweep : quelles machines sont allumées sur le réseau ?
+portscanner 192.168.1.0/24 --ping-only --timeout 0.5 -o actifs.csv
+
+# Découverte puis scan des seuls hôtes actifs (beaucoup plus rapide sur un /24)
+portscanner 192.168.1.0/24 -d -p 1-1024 --timeout 0.5
 ```
 
 > `scanme.nmap.org` est un hôte mis à disposition par le projet Nmap pour tester légalement les scanners (avec modération).
@@ -80,7 +87,10 @@ Seuls les hôtes ayant au moins un port ouvert sont affichés.
 | `--timeout` | Timeout par port (s) | 1.0 |
 | `--no-banner` | Désactive la récupération de bannières | — |
 | `-o, --output` | Export `.json` ou `.csv` | — |
-| `-v, --verbose` | Ports ouverts affichés en direct | — |
+| `-v, --verbose` | Ports ouverts / hôtes actifs affichés en direct | — |
+| `-d, --discover` | Ping sweep avant le scan, seuls les hôtes actifs sont scannés | — |
+| `--ping-only` | Ping sweep uniquement (liste des hôtes actifs) | — |
+| `--discover-method` | `icmp`, `tcp` ou `icmp,tcp` | `icmp,tcp` |
 
 ## 🧠 Comment ça marche
 
@@ -94,6 +104,19 @@ Seuls les hôtes ayant au moins un port ouvert sont affichés.
    > 💡 Sous Windows, une connexion refusée sur `localhost` met environ 2 s à échouer (l'OS réessaie le SYN). Avec un timeout court, les ports fermés apparaissent alors comme *filtered*. Utilisez `--timeout 3` pour distinguer les deux.
 4. Si le port est ouvert, on lit les premiers octets envoyés par le service (**banner grabbing**) ; pour HTTP, on envoie d'abord une requête `HEAD`.
 
+### Découverte d'hôtes (`-d` / `--ping-only`)
+
+Scanner 1 000 ports sur 254 adresses dont 240 sont éteintes, c'est 240 000 timeouts inutiles. La découverte élimine d'abord les adresses mortes, avec deux techniques essayées dans l'ordre :
+
+| Méthode | Principe | Limite |
+|---|---|---|
+| **ICMP** | Appel de la commande système `ping` (l'ICMP brut exigerait des droits admin/root) | Souvent bloqué par les pare-feu (dont celui de Windows par défaut) |
+| **TCP** | Connexion sur 80, 443, 22, 445, 3389 : un port **ouvert ou fermé** (RST) prouve que la machine existe | Un hôte qui filtre tous ces ports reste invisible |
+
+> 💡 Sous Windows, `ping` renvoie le code 0 même quand un routeur répond « hôte de destination inaccessible ». Le scanner vérifie donc la présence de `TTL=` dans la réponse, seul indice fiable quelle que soit la langue du système.
+
+Un hôte qui ignore l'ICMP **et** filtre tous les ports testés sera considéré comme éteint : sans `-d`, toutes les adresses sont scannées.
+
 ## 🧪 Tests
 
 ```bash
@@ -106,7 +129,7 @@ Les tests démarrent un faux service TCP local : aucun accès réseau externe n�
 
 - [x] Scan de plages réseau (CIDR : `192.168.1.0/24`) — v0.2.0
 - [x] CI GitHub Actions (Linux, Windows, macOS)
-- [ ] Découverte d'hôtes (ping sweep) avant le scan de ports
+- [x] Découverte d'hôtes (ping sweep) avant le scan de ports — v0.3.0
 - [ ] Scan SYN (half-open) avec Scapy
 - [ ] Scan UDP
 - [ ] Version `asyncio` et benchmark threads vs asyncio

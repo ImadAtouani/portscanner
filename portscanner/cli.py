@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 from . import __version__
+from .discovery import METHODS, discover
 from .scanner import PortResult, ScanReport, expand_targets, parse_ports, scan_many
 
 TOP_PORTS = "21,22,23,25,53,80,110,111,135,139,143,443,445,993,995,1723,3306,3389,5900,8080"
@@ -38,6 +39,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-banner", action="store_true", help="Ne pas récupérer les bannières")
     p.add_argument("-o", "--output", type=Path, help="Fichier d'export (.json ou .csv)")
     p.add_argument("-v", "--verbose", action="store_true", help="Afficher les ports ouverts en temps réel")
+
+    d = p.add_argument_group("découverte d'hôtes (ping sweep)")
+    d.add_argument("-d", "--discover", action="store_true",
+                   help="Détecter d'abord les hôtes actifs et ne scanner que ceux-là")
+    d.add_argument("--ping-only", action="store_true",
+                   help="Lister les hôtes actifs sans scanner leurs ports")
+    d.add_argument("--discover-method", default="icmp,tcp",
+                   help="Méthodes, dans l'ordre d'essai : icmp, tcp ou icmp,tcp (défaut)")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
 
@@ -97,6 +106,34 @@ def export(reports: ScanReport | list[ScanReport], path: Path) -> None:
     print(f"Rapport exporté vers {path}")
 
 
+def print_hosts_up(found: list[tuple[str, str, str]]) -> None:
+    if not found:
+        return
+    print(f"\n{'HÔTE':<40}MÉTHODE")
+    for target, ip, method in sorted(found, key=lambda f: _sort_key(f[1])):
+        name = ip if target == ip else f"{target} ({ip})"
+        print(f"{name:<40}{method}")
+
+
+def export_hosts_up(found: list[tuple[str, str, str]], path: Path) -> None:
+    rows = sorted(found, key=lambda f: _sort_key(f[1]))
+    suffix = path.suffix.lower()
+    if suffix == ".json":
+        data = {
+            "tool": f"portscanner {__version__}",
+            "hosts_up": [{"target": t, "ip": ip, "method": m} for t, ip, m in rows],
+        }
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    elif suffix == ".csv":
+        with path.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["target", "ip", "method"])
+            writer.writerows(rows)
+    else:
+        raise ValueError("Format d'export non supporté (utilisez .json ou .csv)")
+    print(f"Rapport exporté vers {path}")
+
+
 def safe_console() -> None:
     """Évite un crash si la console ne sait pas afficher un caractère (ex : cp1252 sous Windows).
 
@@ -116,6 +153,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         ports = parse_ports(args.ports)
         targets = expand_targets(args.target)
+        methods = [m.strip() for m in args.discover_method.split(",") if m.strip()]
+        if not methods or set(methods) - set(METHODS):
+            raise ValueError(f"--discover-method accepte : {', '.join(METHODS)}")
     except ValueError as exc:
         print(f"Erreur : {exc}", file=sys.stderr)
         return 2
@@ -126,6 +166,40 @@ def main(argv: list[str] | None = None) -> int:
 
     def on_error(target: str, message: str) -> None:
         print(f"[!] {message} — cible ignorée", file=sys.stderr)
+
+    if args.discover or args.ping_only:
+        found: list[tuple[str, str, str]] = []
+
+        def on_host(target: str, ip: str, method: str) -> None:
+            found.append((target, ip, method))
+            if args.verbose:
+                print(f"[+] {ip} actif ({method})")
+
+        print(f"Découverte d'hôtes sur {len(targets)} cible(s) via {'+'.join(methods)}...")
+        start = time.perf_counter()
+        try:
+            targets = discover(targets, threads=args.threads, timeout=args.timeout,
+                               methods=methods, on_host=on_host, on_error=on_error)
+        except ValueError as exc:
+            print(f"Erreur : {exc}", file=sys.stderr)
+            return 2
+        except KeyboardInterrupt:
+            print("\nScan interrompu.", file=sys.stderr)
+            return 130
+        print(f"{len(targets)} hôte(s) actif(s) trouvé(s) en {time.perf_counter() - start:.2f}s")
+
+        if args.ping_only:
+            print_hosts_up(found)
+            if args.output:
+                try:
+                    export_hosts_up(found, args.output)
+                except ValueError as exc:
+                    print(f"Erreur : {exc}", file=sys.stderr)
+                    return 2
+            return 0
+        if not targets:
+            print("Aucun hôte actif : rien à scanner.")
+            return 0
 
     print(
         f"Scan de {len(ports)} port(s) sur {len(targets)} cible(s) "
