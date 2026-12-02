@@ -1,3 +1,3 @@
-"""portscanner — scanner de ports TCP multithreadé."""
+"""portscanner — scanner de ports TCP/UDP multithreadé."""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"

@@ -4,12 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "portscanner"
-version = "0.3.0"
-description = "Scanner de ports TCP multithreadé avec récupération de bannières"
+version = "0.4.0"
+description = "Scanner de ports TCP/UDP multithreadé : connect, SYN (Scapy), UDP, ping sweep"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 dependencies = []
+
+[project.optional-dependencies]
+syn = ["scapy>=2.5"]
 
 [project.scripts]
 portscanner = "portscanner.cli:main"

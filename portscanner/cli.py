@@ -12,9 +12,10 @@ from pathlib import Path
 
 from . import __version__
 from .discovery import METHODS, discover
-from .scanner import PortResult, ScanReport, expand_targets, parse_ports, scan_many
+from .scanner import SCAN_TYPES, PortResult, ScanReport, expand_targets, parse_ports, scan_many
 
 TOP_PORTS = "21,22,23,25,53,80,110,111,135,139,143,443,445,993,995,1723,3306,3389,5900,8080"
+TOP_UDP_PORTS = "53,67,68,69,123,137,138,161,162,500,514,520,1900,4500,5353"
 
 DISCLAIMER = (
     "⚠  N'utilisez cet outil que sur des systèmes dont vous êtes propriétaire "
@@ -25,15 +26,19 @@ DISCLAIMER = (
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="portscanner",
-        description="Scanner de ports TCP multithreadé avec récupération de bannières.",
+        description="Scanner de ports TCP/UDP multithreadé avec récupération de bannières.",
     )
     p.add_argument(
         "target",
         help="Cible(s) : hôte, IP, réseau CIDR (ex : 192.168.1.0/24) "
              "ou liste séparée par des virgules",
     )
-    p.add_argument("-p", "--ports", default=TOP_PORTS,
-                   help="Ports à scanner : '22,80,443' ou '1-1024' (défaut : top 20)")
+    p.add_argument("-s", "--scan-type", choices=SCAN_TYPES, default="connect",
+                   help="connect : TCP complet (défaut) ; syn : half-open avec Scapy "
+                        "(droits admin) ; udp : sondes UDP")
+    p.add_argument("-p", "--ports", default=None,
+                   help="Ports à scanner : '22,80,443' ou '1-1024' "
+                        "(défaut : top 20 TCP, ou top 15 UDP avec -s udp)")
     p.add_argument("-t", "--threads", type=int, default=100, help="Nombre de threads (défaut : 100)")
     p.add_argument("--timeout", type=float, default=1.0, help="Timeout par port en secondes (défaut : 1.0)")
     p.add_argument("--no-banner", action="store_true", help="Ne pas récupérer les bannières")
@@ -54,24 +59,28 @@ def build_parser() -> argparse.ArgumentParser:
 def print_host(report: ScanReport) -> None:
     name = report.ip if report.target == report.ip else f"{report.target} ({report.ip})"
     print(f"\n── {name}")
-    print(f"{'PORT':<8}{'ÉTAT':<8}{'SERVICE':<14}BANNIÈRE")
-    for r in report.open_ports:
-        print(f"{r.port:<8}{r.state:<8}{r.service:<14}{r.banner}")
+    print(f"{'PORT':<10}{'ÉTAT':<15}{'SERVICE':<14}BANNIÈRE")
+    for r in report.interesting_ports:
+        print(f"{f'{r.port}/{r.protocol}':<10}{r.state:<15}{r.service:<14}{r.banner}")
 
 
 def print_summary(reports: list[ScanReport], duration: float) -> None:
-    up = [r for r in reports if r.open_ports]
+    up = [r for r in reports if r.interesting_ports]
     for report in sorted(up, key=lambda r: _sort_key(r.ip)):
         print_host(report)
     if not up:
         print("\nAucun port ouvert trouvé.")
     total_open = sum(len(r.open_ports) for r in reports)
+    open_filtered = sum(len(r.open_filtered_ports) for r in reports)
     closed = sum(r.closed for r in reports)
     filtered = sum(r.filtered for r in reports)
+    extra = f"{open_filtered} open|filtered, " if open_filtered else ""
     print(
         f"\n{len(reports)} hôte(s) scanné(s), {len(up)} avec des ports ouverts — "
-        f"{total_open} ouvert(s), {closed} fermé(s), {filtered} filtré(s) en {duration:.2f}s"
+        f"{total_open} ouvert(s), {extra}{closed} fermé(s), {filtered} filtré(s) en {duration:.2f}s"
     )
+    if open_filtered:
+        print("ℹ  open|filtered : aucune réponse UDP — service muet ou paquet bloqué par un pare-feu.")
 
 
 def _sort_key(ip: str):
@@ -81,6 +90,21 @@ def _sort_key(ip: str):
         return (addr.version, int(addr))
     except ValueError:
         return (99, 0)
+
+
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_safe(value) -> str | int:
+    """Neutralise l'injection de formules dans les tableurs (CSV injection).
+
+    Les bannières et noms d'hôtes viennent du réseau : une cible malveillante peut
+    renvoyer « =HYPERLINK(...) » qu'Excel/LibreOffice exécuterait comme une
+    formule à l'ouverture du CSV. On préfixe ces cellules d'une apostrophe.
+    """
+    if isinstance(value, str) and value.startswith(FORMULA_PREFIXES):
+        return "'" + value
+    return value
 
 
 def export(reports: ScanReport | list[ScanReport], path: Path) -> None:
@@ -97,10 +121,11 @@ def export(reports: ScanReport | list[ScanReport], path: Path) -> None:
     elif suffix == ".csv":
         with path.open("w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
-            writer.writerow(["target", "ip", "port", "state", "service", "banner"])
+            writer.writerow(["target", "ip", "port", "protocol", "state", "service", "banner"])
             for report in sorted(reports, key=lambda r: _sort_key(r.ip)):
-                for r in report.open_ports:
-                    writer.writerow([report.target, report.ip, r.port, r.state, r.service, r.banner])
+                for r in report.interesting_ports:
+                    writer.writerow([csv_safe(v) for v in (report.target, report.ip, r.port, r.protocol,
+                                                           r.state, r.service, r.banner)])
     else:
         raise ValueError("Format d'export non supporté (utilisez .json ou .csv)")
     print(f"Rapport exporté vers {path}")
@@ -128,7 +153,7 @@ def export_hosts_up(found: list[tuple[str, str, str]], path: Path) -> None:
         with path.open("w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
             writer.writerow(["target", "ip", "method"])
-            writer.writerows(rows)
+            writer.writerows([csv_safe(v) for v in row] for row in rows)
     else:
         raise ValueError("Format d'export non supporté (utilisez .json ou .csv)")
     print(f"Rapport exporté vers {path}")
@@ -150,19 +175,24 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     print(DISCLAIMER)
 
+    default_ports = TOP_UDP_PORTS if args.scan_type == "udp" else TOP_PORTS
     try:
-        ports = parse_ports(args.ports)
+        ports = parse_ports(args.ports or default_ports)
         targets = expand_targets(args.target)
         methods = [m.strip() for m in args.discover_method.split(",") if m.strip()]
         if not methods or set(methods) - set(METHODS):
             raise ValueError(f"--discover-method accepte : {', '.join(METHODS)}")
-    except ValueError as exc:
+        if args.scan_type == "syn" and not args.ping_only:
+            from .syn import check_requirements
+
+            check_requirements()  # échoue tout de suite si Scapy ou les droits manquent
+    except (ValueError, RuntimeError) as exc:
         print(f"Erreur : {exc}", file=sys.stderr)
         return 2
 
     def live(report: ScanReport, result: PortResult) -> None:
         if args.verbose and result.state == "open":
-            print(f"[+] {report.ip}:{result.port}/tcp ouvert {result.banner}")
+            print(f"[+] {report.ip}:{result.port}/{result.protocol} ouvert {result.banner}")
 
     def on_error(target: str, message: str) -> None:
         print(f"[!] {message} — cible ignorée", file=sys.stderr)
@@ -201,14 +231,19 @@ def main(argv: list[str] | None = None) -> int:
             print("Aucun hôte actif : rien à scanner.")
             return 0
 
+    how = "via Scapy (SYN)" if args.scan_type == "syn" else f"avec {args.threads} threads"
     print(
-        f"Scan de {len(ports)} port(s) sur {len(targets)} cible(s) "
-        f"(jusqu'à {len(ports) * len(targets)} tests) avec {args.threads} threads..."
+        f"Scan {args.scan_type.upper()} de {len(ports)} port(s) sur {len(targets)} cible(s) "
+        f"(jusqu'à {len(ports) * len(targets)} tests) {how}..."
     )
     start = time.perf_counter()
     try:
         reports = scan_many(targets, ports, threads=args.threads, timeout=args.timeout,
-                            banner=not args.no_banner, on_result=live, on_error=on_error)
+                            banner=not args.no_banner, on_result=live, on_error=on_error,
+                            scan_type=args.scan_type)
+    except RuntimeError as exc:  # SynScanError, erreurs Scapy
+        print(f"Erreur : {exc}", file=sys.stderr)
+        return 2
     except KeyboardInterrupt:
         print("\nScan interrompu.", file=sys.stderr)
         return 130
