@@ -2,6 +2,22 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [0.4.0] - 2026-12-02
+
+### Ajouté
+- **Scan SYN (half-open)** avec `-s syn` : paquets forgés avec Scapy, RST envoyé après chaque SYN/ACK
+  pour ne jamais établir la connexion. Nécessite les droits root/admin (et Npcap sous Windows).
+  Dépendance optionnelle : `pip install "portscanner[syn]"`.
+- **Scan UDP** avec `-s udp` : sans privilèges, avec des sondes spécifiques (DNS, NTP, NetBIOS,
+  SNMP, SSDP) et un nouvel état `open|filtered` quand rien ne répond.
+- Top 15 des ports UDP utilisé par défaut avec `-s udp`.
+- CI : job dédié qui exécute un vrai scan SYN en root sur Linux.
+- 20 nouveaux tests.
+
+### Modifié
+- `PortResult` a un champ `protocol` (`tcp` / `udp`) ; l'affichage montre `port/protocole`.
+- JSON : nouveaux champs `scan_type` et `open_filtered_ports` ; CSV : colonne `protocol`.
+
 ## [0.3.0] - 2026-12-01
 
 ### Ajouté

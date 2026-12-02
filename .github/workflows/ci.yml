@@ -34,8 +34,30 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
-        run: pip install -e .
+        run: pip install -e ".[syn]"
       - name: Run tests
         run: python -m unittest discover -s tests -v
-      - name: Smoke test CLI
+      - name: Smoke test CLI (TCP connect)
         run: python -m portscanner 127.0.0.1 -p 1-100 --timeout 0.3
+      - name: Smoke test CLI (UDP)
+        run: python -m portscanner 127.0.0.1 -s udp --timeout 0.3
+
+  syn-root:
+    # Le scan SYN forge des paquets bruts : il n'est testé pour de vrai qu'avec les droits root.
+    name: Scan SYN réel (Linux, root)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e ".[syn]"
+      - name: SYN tests as root
+        run: sudo "$(which python)" -m unittest discover -s tests -p "test_syn.py" -v
+      - name: Real SYN scan of a local web server
+        run: |
+          python -m http.server 8080 --bind 127.0.0.1 &
+          sleep 1
+          sudo "$(which python)" -m portscanner 127.0.0.1 -s syn -p 22,8080,9999 --timeout 1 -o syn.json
+          python -c "import json; d = json.load(open('syn.json')); ports = [p['port'] for p in d['hosts'][0]['open_ports']]; print('ports ouverts :', ports); assert 8080 in ports"
