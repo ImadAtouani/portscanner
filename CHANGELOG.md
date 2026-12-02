@@ -18,6 +18,12 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 - `PortResult` a un champ `protocol` (`tcp` / `udp`) ; l'affichage montre `port/protocole`.
 - JSON : nouveaux champs `scan_type` et `open_filtered_ports` ; CSV : colonne `protocol`.
 
+### Sécurité
+- **Injection de formules CSV corrigée** (présente depuis la v0.1.0) : une cible malveillante pouvait
+  renvoyer une bannière comme `=HYPERLINK(...)`, exécutée comme formule à l'ouverture du CSV dans
+  Excel/LibreOffice. Les cellules commençant par `=`, `+`, `-`, `@`, tabulation ou retour chariot
+  sont désormais préfixées d'une apostrophe.
+
 ## [0.3.0] - 2026-12-01
 
 ### Ajouté

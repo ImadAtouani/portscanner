@@ -92,6 +92,21 @@ def _sort_key(ip: str):
         return (99, 0)
 
 
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_safe(value) -> str | int:
+    """Neutralise l'injection de formules dans les tableurs (CSV injection).
+
+    Les bannières et noms d'hôtes viennent du réseau : une cible malveillante peut
+    renvoyer « =HYPERLINK(...) » qu'Excel/LibreOffice exécuterait comme une
+    formule à l'ouverture du CSV. On préfixe ces cellules d'une apostrophe.
+    """
+    if isinstance(value, str) and value.startswith(FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
 def export(reports: ScanReport | list[ScanReport], path: Path) -> None:
     if isinstance(reports, ScanReport):
         reports = [reports]
@@ -109,8 +124,8 @@ def export(reports: ScanReport | list[ScanReport], path: Path) -> None:
             writer.writerow(["target", "ip", "port", "protocol", "state", "service", "banner"])
             for report in sorted(reports, key=lambda r: _sort_key(r.ip)):
                 for r in report.interesting_ports:
-                    writer.writerow([report.target, report.ip, r.port, r.protocol,
-                                     r.state, r.service, r.banner])
+                    writer.writerow([csv_safe(v) for v in (report.target, report.ip, r.port, r.protocol,
+                                                           r.state, r.service, r.banner)])
     else:
         raise ValueError("Format d'export non supporté (utilisez .json ou .csv)")
     print(f"Rapport exporté vers {path}")
@@ -138,7 +153,7 @@ def export_hosts_up(found: list[tuple[str, str, str]], path: Path) -> None:
         with path.open("w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
             writer.writerow(["target", "ip", "method"])
-            writer.writerows(rows)
+            writer.writerows([csv_safe(v) for v in row] for row in rows)
     else:
         raise ValueError("Format d'export non supporté (utilisez .json ou .csv)")
     print(f"Rapport exporté vers {path}")
