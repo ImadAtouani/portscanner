@@ -2,6 +2,21 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [0.5.0] - 2026-12-03
+
+### Ajouté
+- **Moteur asyncio** avec `-e/--engine asyncio` pour les scans connect et UDP : un seul thread
+  et une boucle d'événements au lieu d'un pool de threads. Concurrence par défaut : 500.
+- Relève automatiquement la limite de fichiers ouverts (`ulimit -n`) sous Linux/macOS, ou réduit
+  la concurrence au lieu de transformer des erreurs « too many open files » en faux ports filtrés.
+- **Benchmark threads contre asyncio** (`benchmarks/bench_engines.py`) : durée, CPU, pic mémoire
+  et nombre de threads, chaque mesure dans un processus neuf. Exécuté sous Linux dans la CI.
+- 19 nouveaux tests, dont la vérification que les deux moteurs produisent le même rapport.
+
+### Modifié
+- `-t/--threads` règle la concurrence des deux moteurs ; sa valeur par défaut dépend du moteur
+  (100 threads / 500 connexions asyncio).
+
 ## [0.4.0] - 2026-12-02
 
 ### Ajouté

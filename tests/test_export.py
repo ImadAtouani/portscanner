@@ -24,14 +24,14 @@ class CsvInjectionTest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             out = Path(tmp) / "r.csv"
             export(report, out)
-            rows = list(csv.reader(out.open(encoding="utf-8")))
+            rows = list(csv.reader(out.read_text(encoding="utf-8").splitlines()))
         self.assertEqual(rows[1][-1], '\'=HYPERLINK("http://evil.example","clic")')
 
     def test_hosts_up_csv_escaped(self):
         with TemporaryDirectory() as tmp:
             out = Path(tmp) / "h.csv"
             export_hosts_up([("=cmd", "10.0.0.1", "icmp")], out)
-            rows = list(csv.reader(out.open(encoding="utf-8")))
+            rows = list(csv.reader(out.read_text(encoding="utf-8").splitlines()))
         self.assertEqual(rows[1], ["'=cmd", "10.0.0.1", "icmp"])
 
 

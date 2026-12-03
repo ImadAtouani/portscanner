@@ -1,3 +1,3 @@
-"""portscanner — scanner de ports TCP/UDP multithreadé."""
+"""portscanner — scanner de ports TCP/UDP (threads ou asyncio)."""
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"

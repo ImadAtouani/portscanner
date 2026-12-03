@@ -4,13 +4,14 @@
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-Scanner de ports **TCP et UDP multithreadé** écrit en Python (aucune dépendance obligatoire) : scan *connect*, scan **SYN half-open** avec Scapy, scan **UDP**, découverte d'hôtes, récupération de bannières et export JSON/CSV.
+Scanner de ports **TCP et UDP** écrit en Python (aucune dépendance obligatoire), avec deux moteurs au choix, **threads ou asyncio** : scan *connect*, scan **SYN half-open** avec Scapy, scan **UDP**, découverte d'hôtes, récupération de bannières et export JSON/CSV.
 
 > ⚠️ **Avertissement légal** : cet outil est destiné à un usage éducatif et à l'audit de systèmes **dont vous êtes propriétaire ou pour lesquels vous disposez d'une autorisation écrite**. Scanner des systèmes sans autorisation peut être illégal.
 
 ## ✨ Fonctionnalités
 
-- Scan TCP *connect* parallélisé (`ThreadPoolExecutor`)
+- Scan TCP *connect* parallélisé, au choix avec un pool de threads (`ThreadPoolExecutor`) ou **asyncio**
+- **Benchmark threads vs asyncio** reproductible (durée, CPU, mémoire, threads)
 - **Scan SYN (half-open)** avec Scapy : plus rapide et plus discret (droits admin requis)
 - **Scan UDP** sans privilèges, avec sondes protocolaires (DNS, NTP, NetBIOS, SNMP, SSDP)
 - Plages de ports flexibles : `22,80,443`, `1-1024`, `1-100,8080`
@@ -65,6 +66,9 @@ sudo portscanner 192.168.1.10 -s syn -p 1-1024
 
 # Scan UDP des 15 ports UDP les plus courants
 portscanner 192.168.1.1 -s udp
+
+# Moteur asyncio : 2 000 connexions simultanées dans un seul thread
+portscanner 192.168.1.10 -p 1-65535 -e asyncio -t 2000 --timeout 0.5
 ```
 
 > `scanme.nmap.org` est un hôte mis à disposition par le projet Nmap pour tester légalement les scanners (avec modération).
@@ -95,7 +99,8 @@ Seuls les hôtes ayant au moins un port ouvert sont affichés.
 | `target` | Hôte, IP, réseau CIDR, ou liste séparée par des virgules (max. 65 534 hôtes) | — |
 | `-s, --scan-type` | `connect`, `syn` (Scapy, admin) ou `udp` | `connect` |
 | `-p, --ports` | Ports à scanner | top 20 TCP / top 15 UDP |
-| `-t, --threads` | Nombre de threads | 100 |
+| `-e, --engine` | Moteur des scans connect/UDP : `threads` ou `asyncio` | `threads` |
+| `-t, --threads` | Concurrence : nombre de threads, ou de connexions simultanées en asyncio | 100 / 500 |
 | `--timeout` | Timeout par port (s) | 1.0 |
 | `--no-banner` | Désactive la récupération de bannières | — |
 | `-o, --output` | Export `.json` ou `.csv` | — |
@@ -135,6 +140,50 @@ Seuls les hôtes ayant au moins un port ouvert sont affichés.
 >
 > ⚠️ Linux limite l'envoi de messages ICMP (environ 1 par seconde et par destination par défaut) : sur un scan UDP rapide, des ports fermés peuvent apparaître `open|filtered`.
 
+### Threads ou asyncio ? (`-e`)
+
+Un scan de ports passe presque tout son temps **à attendre le réseau**. Les deux moteurs attendent en parallèle, mais pas de la même façon :
+
+| | `threads` | `asyncio` |
+|---|---|---|
+| Une connexion en attente, c'est… | un thread système bloqué dans `connect()` (avec sa pile mémoire) | une coroutine suspendue : un objet Python enregistré auprès de la boucle d'événements |
+| Qui surveille les sockets ? | l'ordonnanceur de l'OS, thread par thread | **un seul thread**, via `epoll` / `kqueue` / IOCP |
+| Coût d'une connexion de plus | ~40 Ko de mémoire + création d'un thread | quelques Ko |
+| Limite pratique | quelques milliers de threads | le nombre de descripteurs de fichiers (`ulimit -n`) |
+
+La concurrence asyncio est bornée par un nombre fixe de *workers* (coroutines) qui consomment un même générateur de tâches : comme la file bornée du moteur à threads, la mémoire reste constante quel que soit le nombre de tests.
+
+> 💡 Sous Linux/macOS, chaque connexion consomme un descripteur de fichier (souvent 1 024 par défaut). Le scanner relève automatiquement la limite *soft* jusqu'à la limite *hard* ; si ce n'est pas suffisant, il réduit la concurrence et le signale, plutôt que de compter des erreurs « too many open files » comme des ports filtrés.
+
+#### Benchmark
+
+```bash
+python benchmarks/bench_engines.py                    # 5 000 ports, concurrence 100 / 1 000 / 5 000
+python benchmarks/bench_engines.py --ports 1-2000 --levels 100,500 --timeout 0.3 -o bench.md
+```
+
+La cible par défaut, `192.0.2.1`, est une adresse réservée à la documentation (RFC 5737) qui n'est routée nulle part : chaque port finit en timeout, comme derrière un pare-feu qui jette tous les paquets. C'est le pire cas d'un scan réel, celui où **seule la concurrence compte** (durée ≈ ports ÷ concurrence × timeout). Chaque mesure tourne dans un processus neuf pour que les pics mémoire ne se mélangent pas.
+
+Résultats sur un PC Windows 10, Python 3.14, 5 000 ports, timeout 0,5 s :
+
+| Moteur | Concurrence | Durée | Ports/s | CPU | Mémoire (pic) | Δ mémoire | Threads |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| threads | 100 | 25,53 s | 196 | 1,95 s | 29,6 Mo | +5,3 Mo | 101 |
+| asyncio | 100 | 25,54 s | 196 | 0,69 s | 25,5 Mo | +1,2 Mo | 1 |
+| threads | 1 000 | 2,75 s | 1 820 | 1,30 s | 70,0 Mo | +45,7 Mo | 1 001 |
+| asyncio | 1 000 | 2,69 s | 1 855 | 0,70 s | 32,1 Mo | +7,6 Mo | 1 |
+| threads | 5 000 | 1,23 s | 4 063 | 1,53 s | 195,8 Mo | +171,4 Mo | 4 529 |
+| asyncio | 5 000 | 1,04 s | 4 830 | 0,73 s | 58,9 Mo | +34,5 Mo | 1 |
+
+**Ce qu'on en retient :**
+
+- **À concurrence égale, la durée est la même** : le goulot d'étranglement est le réseau (le timeout), pas Python. asyncio n'est pas « plus rapide » par magie.
+- **La mémoire fait la différence** : ~40 Ko par thread contre ~7 Ko par connexion asyncio. À 5 000 connexions simultanées, le moteur à threads consomme **5 fois plus** de mémoire supplémentaire.
+- **Le CPU aussi** : créer et ordonnancer des threads coûte 2 à 3 fois plus de temps processeur. À 5 000, ce surcoût devient visible sur la durée (1,23 s contre 1,04 s).
+- **En pratique** : `threads` suffit jusqu'à quelques centaines de connexions ; au-delà (gros réseaux, 65 535 ports, cibles filtrées), `asyncio` permet de monter la concurrence sans faire exploser la mémoire.
+
+La CI exécute aussi ce benchmark sous Linux et publie le tableau dans le résumé de chaque run (onglet *Actions*).
+
 ### Découverte d'hôtes (`-d` / `--ping-only`)
 
 Scanner 1 000 ports sur 254 adresses dont 240 sont éteintes, c'est 240 000 timeouts inutiles. La découverte élimine d'abord les adresses mortes, avec deux techniques essayées dans l'ordre :
@@ -154,7 +203,7 @@ Un hôte qui ignore l'ICMP **et** filtre tous les ports testés sera considéré
 python -m unittest discover -s tests -v
 ```
 
-Les tests démarrent de faux services TCP et UDP locaux : aucun accès réseau externe nécessaire. La logique du scan SYN est testée avec des paquets Scapy simulés ; le **vrai** scan SYN est exécuté en root dans un job dédié de la CI Linux.
+Les tests démarrent de faux services TCP et UDP locaux : aucun accès réseau externe nécessaire. Ils vérifient notamment que les moteurs `threads` et `asyncio` produisent exactement le même rapport. La logique du scan SYN est testée avec des paquets Scapy simulés ; le **vrai** scan SYN est exécuté en root dans un job dédié de la CI Linux.
 
 ## 🗺️ Roadmap
 
@@ -163,7 +212,7 @@ Les tests démarrent de faux services TCP et UDP locaux : aucun accès réseau e
 - [x] Découverte d'hôtes (ping sweep) avant le scan de ports — v0.3.0
 - [x] Scan SYN (half-open) avec Scapy — v0.4.0
 - [x] Scan UDP — v0.4.0
-- [ ] Version `asyncio` et benchmark threads vs asyncio
+- [x] Version `asyncio` et benchmark threads vs asyncio — v0.5.0
 - [ ] Sortie colorée (`rich`)
 - [ ] Image Docker
 

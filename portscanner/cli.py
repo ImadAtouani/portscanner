@@ -12,10 +12,12 @@ from pathlib import Path
 
 from . import __version__
 from .discovery import METHODS, discover
-from .scanner import SCAN_TYPES, PortResult, ScanReport, expand_targets, parse_ports, scan_many
+from .scanner import ENGINES, SCAN_TYPES, PortResult, ScanReport, expand_targets, parse_ports, scan_many
 
 TOP_PORTS = "21,22,23,25,53,80,110,111,135,139,143,443,445,993,995,1723,3306,3389,5900,8080"
 TOP_UDP_PORTS = "53,67,68,69,123,137,138,161,162,500,514,520,1900,4500,5353"
+# Concurrence par défaut : un thread coûte bien plus cher qu'une coroutine asyncio.
+DEFAULT_CONCURRENCY = {"threads": 100, "asyncio": 500}
 
 DISCLAIMER = (
     "⚠  N'utilisez cet outil que sur des systèmes dont vous êtes propriétaire "
@@ -26,7 +28,7 @@ DISCLAIMER = (
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="portscanner",
-        description="Scanner de ports TCP/UDP multithreadé avec récupération de bannières.",
+        description="Scanner de ports TCP/UDP (threads ou asyncio) avec récupération de bannières.",
     )
     p.add_argument(
         "target",
@@ -39,7 +41,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-p", "--ports", default=None,
                    help="Ports à scanner : '22,80,443' ou '1-1024' "
                         "(défaut : top 20 TCP, ou top 15 UDP avec -s udp)")
-    p.add_argument("-t", "--threads", type=int, default=100, help="Nombre de threads (défaut : 100)")
+    p.add_argument("-e", "--engine", choices=ENGINES, default="threads",
+                   help="Moteur de concurrence des scans connect/udp : threads (défaut) ou asyncio")
+    p.add_argument("-t", "--threads", type=int, default=None,
+                   help="Concurrence : nombre de threads, ou de connexions simultanées avec "
+                        "--engine asyncio (défaut : 100 threads / 500 en asyncio)")
     p.add_argument("--timeout", type=float, default=1.0, help="Timeout par port en secondes (défaut : 1.0)")
     p.add_argument("--no-banner", action="store_true", help="Ne pas récupérer les bannières")
     p.add_argument("-o", "--output", type=Path, help="Fichier d'export (.json ou .csv)")
@@ -176,7 +182,13 @@ def main(argv: list[str] | None = None) -> int:
     print(DISCLAIMER)
 
     default_ports = TOP_UDP_PORTS if args.scan_type == "udp" else TOP_PORTS
+    threads = args.threads if args.threads is not None else DEFAULT_CONCURRENCY[args.engine]
     try:
+        if threads < 1:
+            raise ValueError("-t/--threads doit être au moins 1")
+        if args.engine == "asyncio" and args.scan_type == "syn":
+            raise ValueError("le scan SYN a son propre envoi en rafale : --engine ne s'applique "
+                             "qu'aux scans connect et udp")
         ports = parse_ports(args.ports or default_ports)
         targets = expand_targets(args.target)
         methods = [m.strip() for m in args.discover_method.split(",") if m.strip()]
@@ -208,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Découverte d'hôtes sur {len(targets)} cible(s) via {'+'.join(methods)}...")
         start = time.perf_counter()
         try:
-            targets = discover(targets, threads=args.threads, timeout=args.timeout,
+            targets = discover(targets, threads=threads, timeout=args.timeout,
                                methods=methods, on_host=on_host, on_error=on_error)
         except ValueError as exc:
             print(f"Erreur : {exc}", file=sys.stderr)
@@ -231,16 +243,26 @@ def main(argv: list[str] | None = None) -> int:
             print("Aucun hôte actif : rien à scanner.")
             return 0
 
-    how = "via Scapy (SYN)" if args.scan_type == "syn" else f"avec {args.threads} threads"
+    if args.scan_type == "syn":
+        how = "via Scapy (SYN)"
+    elif args.engine == "asyncio":
+        from .async_scanner import max_concurrency
+
+        effective = max_concurrency(threads)
+        how = f"avec asyncio ({effective} connexions simultanées)"
+        if effective < threads:
+            how += f" — réduit depuis {threads} à cause de la limite de fichiers ouverts (ulimit -n)"
+    else:
+        how = f"avec {threads} threads"
     print(
         f"Scan {args.scan_type.upper()} de {len(ports)} port(s) sur {len(targets)} cible(s) "
         f"(jusqu'à {len(ports) * len(targets)} tests) {how}..."
     )
     start = time.perf_counter()
     try:
-        reports = scan_many(targets, ports, threads=args.threads, timeout=args.timeout,
+        reports = scan_many(targets, ports, threads=threads, timeout=args.timeout,
                             banner=not args.no_banner, on_result=live, on_error=on_error,
-                            scan_type=args.scan_type)
+                            scan_type=args.scan_type, engine=args.engine)
     except RuntimeError as exc:  # SynScanError, erreurs Scapy
         print(f"Erreur : {exc}", file=sys.stderr)
         return 2
