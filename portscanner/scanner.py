@@ -1,4 +1,7 @@
-"""Cœur du scanner : scan TCP connect multithreadé + récupération de bannières."""
+"""Cœur du scanner : scans TCP connect / UDP multithreadés + récupération de bannières.
+
+Le moteur asyncio équivalent est dans `async_scanner.py`.
+"""
 
 from __future__ import annotations
 
@@ -28,6 +31,8 @@ REFUSED_CODES = {errno.ECONNREFUSED, 10061}
 
 
 SCAN_TYPES = ("connect", "syn", "udp")
+# Moteurs de concurrence pour les scans connect et UDP (le scan SYN a son propre envoi en rafale).
+ENGINES = ("threads", "asyncio")
 
 # Charges utiles UDP : un service UDP ne répond souvent qu'à une requête valide
 # de son protocole. Un datagramme vide resterait sans réponse (open|filtered).
@@ -176,6 +181,12 @@ def udp_scan_port(ip: str, port: int, timeout: float, banner: bool = True) -> Po
     return result
 
 
+def banner_text(data: bytes) -> str:
+    """Première ligne lisible d'une bannière TCP (200 caractères max)."""
+    text = data.decode("utf-8", errors="replace").strip()
+    return text.splitlines()[0][:200] if text else ""
+
+
 def grab_banner(sock: socket.socket, port: int, timeout: float) -> str:
     """Lit la bannière éventuelle du service (SSH, FTP, SMTP, HTTP...)."""
     sock.settimeout(timeout)
@@ -185,9 +196,7 @@ def grab_banner(sock: socket.socket, port: int, timeout: float) -> str:
         data = sock.recv(1024)
     except OSError:
         return ""
-    text = data.decode("utf-8", errors="replace").strip()
-    # On ne garde que la première ligne, nettoyée.
-    return text.splitlines()[0][:200] if text else ""
+    return banner_text(data)
 
 
 def scan_port(ip: str, port: int, timeout: float, banner: bool) -> PortResult:
@@ -283,14 +292,19 @@ def scan_many(
     on_result: Callable[[ScanReport, PortResult], None] | None = None,
     on_error: Callable[[str, str], None] | None = None,
     scan_type: str = "connect",
+    engine: str = "threads",
 ) -> list[ScanReport]:
-    """Scanne plusieurs hôtes avec un seul pool de threads partagé.
+    """Scanne plusieurs hôtes avec un seul pool de threads (ou une seule boucle asyncio).
 
     `scan_type` : "connect" (TCP complet), "udp", ou "syn" (Scapy, droits admin).
+    `engine` : "threads" (`threads` = nombre de threads) ou "asyncio"
+    (`threads` = nombre de connexions simultanées).
     Les hôtes impossibles à résoudre sont ignorés (signalés via `on_error`).
     """
     if scan_type not in SCAN_TYPES:
         raise ValueError(f"Type de scan inconnu : {scan_type} (valides : {', '.join(SCAN_TYPES)})")
+    if engine not in ENGINES:
+        raise ValueError(f"Moteur inconnu : {engine} (valides : {', '.join(ENGINES)})")
     ports = list(ports)
     reports: dict[str, ScanReport] = {}
     for target in targets:
@@ -316,6 +330,13 @@ def scan_many(
         from .syn import syn_scan
 
         syn_scan(list(reports), ports, timeout=timeout, on_result=record)
+    elif engine == "asyncio":
+        import asyncio
+
+        from .async_scanner import run_scan
+
+        asyncio.run(run_scan(list(reports), ports, concurrency=threads, timeout=timeout,
+                             banner=banner, scan_type=scan_type, on_result=record))
     else:
         worker = udp_scan_port if scan_type == "udp" else scan_port
         jobs = ((ip, p, timeout, banner) for ip in reports for p in ports)
@@ -337,8 +358,10 @@ def scan(
     banner: bool = True,
     on_result: Callable[[PortResult], None] | None = None,
     scan_type: str = "connect",
+    engine: str = "threads",
 ) -> ScanReport:
     """Scanne `ports` sur un seul hôte `target` et renvoie son rapport."""
     resolve(target)  # lève ValueError si l'hôte est introuvable
     callback = (lambda _report, res: on_result(res)) if on_result else None
-    return scan_many([target], ports, threads, timeout, banner, on_result=callback, scan_type=scan_type)[0]
+    return scan_many([target], ports, threads, timeout, banner, on_result=callback,
+                     scan_type=scan_type, engine=engine)[0]
