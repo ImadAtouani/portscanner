@@ -182,7 +182,9 @@ Résultats sur un PC Windows 10, Python 3.14, 5 000 ports, timeout 0,5 s :
 - **Le CPU aussi** : créer et ordonnancer des threads coûte 2 à 3 fois plus de temps processeur. À 5 000, ce surcoût devient visible sur la durée (1,23 s contre 1,04 s).
 - **En pratique** : `threads` suffit jusqu'à quelques centaines de connexions ; au-delà (gros réseaux, 65 535 ports, cibles filtrées), `asyncio` permet de monter la concurrence sans faire exploser la mémoire.
 
-La CI exécute aussi ce benchmark sous Linux et publie le tableau dans le résumé de chaque run (onglet *Actions*).
+Sous **Linux** (runner GitHub Actions, Python 3.12), l'écart se creuse à haute concurrence : à 5 000 connexions, asyncio termine en **0,80 s contre 1,70 s** pour les threads (2× plus rapide), avec **6× moins de CPU** (0,42 s contre 2,60 s) et plus de 2× moins de mémoire supplémentaire (+32 Mo contre +74 Mo).
+
+La CI exécute ce benchmark sous Linux à chaque push et publie le tableau dans le résumé du run (onglet *Actions*).
 
 ### Découverte d'hôtes (`-d` / `--ping-only`)
 
