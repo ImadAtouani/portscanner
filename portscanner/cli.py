@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import ipaddress
 import json
 import sys
 import time
@@ -12,6 +11,7 @@ from pathlib import Path
 
 from . import __version__
 from .discovery import METHODS, discover
+from .output import PlainOutput, make_output, sort_key
 from .scanner import ENGINES, SCAN_TYPES, PortResult, ScanReport, expand_targets, parse_ports, scan_many
 
 TOP_PORTS = "21,22,23,25,53,80,110,111,135,139,143,443,445,993,995,1723,3306,3389,5900,8080"
@@ -50,6 +50,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-banner", action="store_true", help="Ne pas récupérer les bannières")
     p.add_argument("-o", "--output", type=Path, help="Fichier d'export (.json ou .csv)")
     p.add_argument("-v", "--verbose", action="store_true", help="Afficher les ports ouverts en temps réel")
+    p.add_argument("--no-color", action="store_true",
+                   help="Sortie en texte brut, sans couleurs ni barre de progression "
+                        "(aussi via la variable d'environnement NO_COLOR)")
 
     d = p.add_argument_group("découverte d'hôtes (ping sweep)")
     d.add_argument("-d", "--discover", action="store_true",
@@ -60,42 +63,6 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Méthodes, dans l'ordre d'essai : icmp, tcp ou icmp,tcp (défaut)")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
-
-
-def print_host(report: ScanReport) -> None:
-    name = report.ip if report.target == report.ip else f"{report.target} ({report.ip})"
-    print(f"\n── {name}")
-    print(f"{'PORT':<10}{'ÉTAT':<15}{'SERVICE':<14}BANNIÈRE")
-    for r in report.interesting_ports:
-        print(f"{f'{r.port}/{r.protocol}':<10}{r.state:<15}{r.service:<14}{r.banner}")
-
-
-def print_summary(reports: list[ScanReport], duration: float) -> None:
-    up = [r for r in reports if r.interesting_ports]
-    for report in sorted(up, key=lambda r: _sort_key(r.ip)):
-        print_host(report)
-    if not up:
-        print("\nAucun port ouvert trouvé.")
-    total_open = sum(len(r.open_ports) for r in reports)
-    open_filtered = sum(len(r.open_filtered_ports) for r in reports)
-    closed = sum(r.closed for r in reports)
-    filtered = sum(r.filtered for r in reports)
-    extra = f"{open_filtered} open|filtered, " if open_filtered else ""
-    print(
-        f"\n{len(reports)} hôte(s) scanné(s), {len(up)} avec des ports ouverts — "
-        f"{total_open} ouvert(s), {extra}{closed} fermé(s), {filtered} filtré(s) en {duration:.2f}s"
-    )
-    if open_filtered:
-        print("ℹ  open|filtered : aucune réponse UDP — service muet ou paquet bloqué par un pare-feu.")
-
-
-def _sort_key(ip: str):
-    """Tri numérique des IP (10.0.0.2 avant 10.0.0.10)."""
-    try:
-        addr = ipaddress.ip_address(ip)
-        return (addr.version, int(addr))
-    except ValueError:
-        return (99, 0)
 
 
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
@@ -121,14 +88,14 @@ def export(reports: ScanReport | list[ScanReport], path: Path) -> None:
         data = {
             "tool": f"portscanner {__version__}",
             "hosts_scanned": len(reports),
-            "hosts": [r.to_dict() for r in sorted(reports, key=lambda r: _sort_key(r.ip))],
+            "hosts": [r.to_dict() for r in sorted(reports, key=lambda r: sort_key(r.ip))],
         }
         path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     elif suffix == ".csv":
         with path.open("w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
             writer.writerow(["target", "ip", "port", "protocol", "state", "service", "banner"])
-            for report in sorted(reports, key=lambda r: _sort_key(r.ip)):
+            for report in sorted(reports, key=lambda r: sort_key(r.ip)):
                 for r in report.interesting_ports:
                     writer.writerow([csv_safe(v) for v in (report.target, report.ip, r.port, r.protocol,
                                                            r.state, r.service, r.banner)])
@@ -137,17 +104,8 @@ def export(reports: ScanReport | list[ScanReport], path: Path) -> None:
     print(f"Rapport exporté vers {path}")
 
 
-def print_hosts_up(found: list[tuple[str, str, str]]) -> None:
-    if not found:
-        return
-    print(f"\n{'HÔTE':<40}MÉTHODE")
-    for target, ip, method in sorted(found, key=lambda f: _sort_key(f[1])):
-        name = ip if target == ip else f"{target} ({ip})"
-        print(f"{name:<40}{method}")
-
-
 def export_hosts_up(found: list[tuple[str, str, str]], path: Path) -> None:
-    rows = sorted(found, key=lambda f: _sort_key(f[1]))
+    rows = sorted(found, key=lambda f: sort_key(f[1]))
     suffix = path.suffix.lower()
     if suffix == ".json":
         data = {
@@ -179,7 +137,8 @@ def safe_console() -> None:
 def main(argv: list[str] | None = None) -> int:
     safe_console()
     args = build_parser().parse_args(argv)
-    print(DISCLAIMER)
+    out: PlainOutput = make_output(color=not args.no_color)
+    out.disclaimer(DISCLAIMER)
 
     default_ports = TOP_UDP_PORTS if args.scan_type == "udp" else TOP_PORTS
     threads = args.threads if args.threads is not None else DEFAULT_CONCURRENCY[args.engine]
@@ -199,15 +158,11 @@ def main(argv: list[str] | None = None) -> int:
 
             check_requirements()  # échoue tout de suite si Scapy ou les droits manquent
     except (ValueError, RuntimeError) as exc:
-        print(f"Erreur : {exc}", file=sys.stderr)
+        out.error(str(exc))
         return 2
 
-    def live(report: ScanReport, result: PortResult) -> None:
-        if args.verbose and result.state == "open":
-            print(f"[+] {report.ip}:{result.port}/{result.protocol} ouvert {result.banner}")
-
     def on_error(target: str, message: str) -> None:
-        print(f"[!] {message} — cible ignorée", file=sys.stderr)
+        out.warning(f"{message} — cible ignorée")
 
     if args.discover or args.ping_only:
         found: list[tuple[str, str, str]] = []
@@ -215,32 +170,32 @@ def main(argv: list[str] | None = None) -> int:
         def on_host(target: str, ip: str, method: str) -> None:
             found.append((target, ip, method))
             if args.verbose:
-                print(f"[+] {ip} actif ({method})")
+                out.host_found(ip, method)
 
-        print(f"Découverte d'hôtes sur {len(targets)} cible(s) via {'+'.join(methods)}...")
         start = time.perf_counter()
         try:
-            targets = discover(targets, threads=threads, timeout=args.timeout,
-                               methods=methods, on_host=on_host, on_error=on_error)
+            with out.status(f"Découverte d'hôtes sur {len(targets)} cible(s) via {'+'.join(methods)}..."):
+                targets = discover(targets, threads=threads, timeout=args.timeout,
+                                   methods=methods, on_host=on_host, on_error=on_error)
         except ValueError as exc:
-            print(f"Erreur : {exc}", file=sys.stderr)
+            out.error(str(exc))
             return 2
         except KeyboardInterrupt:
-            print("\nScan interrompu.", file=sys.stderr)
+            out.warning("Scan interrompu.")
             return 130
-        print(f"{len(targets)} hôte(s) actif(s) trouvé(s) en {time.perf_counter() - start:.2f}s")
+        out.info(f"{len(targets)} hôte(s) actif(s) trouvé(s) en {time.perf_counter() - start:.2f}s")
 
         if args.ping_only:
-            print_hosts_up(found)
+            out.hosts_up(found)
             if args.output:
                 try:
                     export_hosts_up(found, args.output)
                 except ValueError as exc:
-                    print(f"Erreur : {exc}", file=sys.stderr)
+                    out.error(str(exc))
                     return 2
             return 0
         if not targets:
-            print("Aucun hôte actif : rien à scanner.")
+            out.info("Aucun hôte actif : rien à scanner.")
             return 0
 
     if args.scan_type == "syn":
@@ -254,32 +209,37 @@ def main(argv: list[str] | None = None) -> int:
             how += f" — réduit depuis {threads} à cause de la limite de fichiers ouverts (ulimit -n)"
     else:
         how = f"avec {threads} threads"
-    print(
-        f"Scan {args.scan_type.upper()} de {len(ports)} port(s) sur {len(targets)} cible(s) "
-        f"(jusqu'à {len(ports) * len(targets)} tests) {how}..."
-    )
+    total = len(ports) * len(targets)
+    announce = (f"Scan {args.scan_type.upper()} de {len(ports)} port(s) sur {len(targets)} cible(s) "
+                f"(jusqu'à {total} tests) {how}...")
     start = time.perf_counter()
     try:
-        reports = scan_many(targets, ports, threads=threads, timeout=args.timeout,
-                            banner=not args.no_banner, on_result=live, on_error=on_error,
-                            scan_type=args.scan_type, engine=args.engine)
+        with out.progress(total, announce) as advance:
+            def live(report: ScanReport, result: PortResult) -> None:
+                advance()
+                if args.verbose and result.state == "open":
+                    out.port_found(report.ip, result)
+
+            reports = scan_many(targets, ports, threads=threads, timeout=args.timeout,
+                                banner=not args.no_banner, on_result=live, on_error=on_error,
+                                scan_type=args.scan_type, engine=args.engine)
     except RuntimeError as exc:  # SynScanError, erreurs Scapy
-        print(f"Erreur : {exc}", file=sys.stderr)
+        out.error(str(exc))
         return 2
     except KeyboardInterrupt:
-        print("\nScan interrompu.", file=sys.stderr)
+        out.warning("Scan interrompu.")
         return 130
 
     if not reports:
-        print("Erreur : aucune cible n'a pu être résolue.", file=sys.stderr)
+        out.error("aucune cible n'a pu être résolue.")
         return 2
 
-    print_summary(reports, time.perf_counter() - start)
+    out.summary(reports, time.perf_counter() - start)
     if args.output:
         try:
             export(reports, args.output)
         except ValueError as exc:
-            print(f"Erreur : {exc}", file=sys.stderr)
+            out.error(str(exc))
             return 2
     return 0
 

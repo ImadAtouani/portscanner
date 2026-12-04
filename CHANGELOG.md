@@ -2,6 +2,26 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [0.6.0] - 2026-12-04
+
+### Ajouté
+- **Sortie colorée avec `rich`** (dépendance optionnelle : `pip install "portscanner[color]"`) :
+  un tableau par hôte, états colorés (open en vert, open|filtered en jaune, closed en rouge,
+  filtered en gris), résumé coloré et **barre de progression** pendant le scan (nombre de tests,
+  temps écoulé et restant). Indicateur animé pendant la découverte d'hôtes.
+- `--no-color` : texte brut. La variable `NO_COLOR` est respectée, et la sortie reste en texte brut
+  quand elle est redirigée vers un fichier ou un pipe.
+- Extra `all` : `pip install "portscanner[all]"` installe Scapy et rich.
+- `docs/demo.svg` : capture de la sortie colorée, régénérable avec `python docs/make_demo.py`.
+- 14 nouveaux tests ; un job CI vérifie la suite sans aucune dépendance optionnelle.
+
+### Sécurité
+- **Injection de séquences terminal corrigée** (présente depuis la v0.1.0) : une bannière contenant
+  des séquences d'échappement ANSI ou OSC (`ESC[2J`, changement du titre du terminal...) était
+  affichée telle quelle et exécutée par le terminal de l'auditeur. Les caractères de contrôle sont
+  désormais affichés sous forme visible (``). Avec rich, bannières et noms d'hôtes ne sont
+  jamais interprétés comme du balisage (`[link=...]`).
+
 ## [0.5.0] - 2026-12-03
 
 ### Ajouté
