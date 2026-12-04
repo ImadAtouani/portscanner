@@ -34,7 +34,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
-        run: pip install -e ".[syn]"
+        run: pip install -e ".[all]"
       - name: Run tests
         run: python -m unittest discover -s tests -v
       - name: Smoke test CLI (TCP connect)
@@ -43,6 +43,19 @@ jobs:
         run: python -m portscanner 127.0.0.1 -s udp --timeout 0.3
       - name: Smoke test CLI (asyncio)
         run: python -m portscanner 127.0.0.1 -p 1-100 --timeout 0.3 -e asyncio
+
+  minimal:
+    # Aucune dépendance optionnelle : affichage texte brut, tests SYN et rich ignorés.
+    name: Tests sans dépendances optionnelles
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: python -m unittest discover -s tests -v
+      - run: python -m portscanner 127.0.0.1 -p 1-100 --timeout 0.3
 
   syn-root:
     # Le scan SYN forge des paquets bruts : il n'est testé pour de vrai qu'avec les droits root.

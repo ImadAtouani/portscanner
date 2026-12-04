@@ -6,6 +6,8 @@
 
 Scanner de ports **TCP et UDP** écrit en Python (aucune dépendance obligatoire), avec deux moteurs au choix, **threads ou asyncio** : scan *connect*, scan **SYN half-open** avec Scapy, scan **UDP**, découverte d'hôtes, récupération de bannières et export JSON/CSV.
 
+![Sortie colorée du scanner](docs/demo.svg)
+
 > ⚠️ **Avertissement légal** : cet outil est destiné à un usage éducatif et à l'audit de systèmes **dont vous êtes propriétaire ou pour lesquels vous disposez d'une autorisation écrite**. Scanner des systèmes sans autorisation peut être illégal.
 
 ## ✨ Fonctionnalités
@@ -19,6 +21,7 @@ Scanner de ports **TCP et UDP** écrit en Python (aucune dépendance obligatoire
 - Récupération de bannières (SSH, FTP, SMTP, HTTP…)
 - États : `open` / `closed` / `filtered` / `open|filtered` (UDP)
 - Export **JSON** ou **CSV**
+- **Sortie colorée** avec `rich` : tableaux, états colorés, barre de progression (optionnel)
 - Support IPv4, IPv6 et noms d'hôte
 - **Scan de réseaux entiers** en notation CIDR (`192.168.1.0/24`) et listes de cibles
 - Mémoire maîtrisée : file de tâches bornée, même pour des milliers d'hôtes
@@ -31,6 +34,8 @@ git clone https://github.com/ImadAtouani/portscanner.git
 cd portscanner
 pip install -e .            # scans connect et UDP
 pip install -e ".[syn]"     # + scan SYN (installe Scapy)
+pip install -e ".[color]"   # + sortie colorée (installe rich)
+pip install -e ".[all]"     # tout
 ```
 
 > Le scan SYN exige les droits **root** (Linux/macOS : `sudo`) ou **administrateur** (Windows, avec [Npcap](https://npcap.com) installé).
@@ -104,6 +109,7 @@ Seuls les hôtes ayant au moins un port ouvert sont affichés.
 | `--timeout` | Timeout par port (s) | 1.0 |
 | `--no-banner` | Désactive la récupération de bannières | — |
 | `-o, --output` | Export `.json` ou `.csv` | — |
+| `--no-color` | Texte brut, sans couleurs ni barre de progression (ou variable `NO_COLOR`) | — |
 | `-v, --verbose` | Ports ouverts / hôtes actifs affichés en direct | — |
 | `-d, --discover` | Ping sweep avant le scan, seuls les hôtes actifs sont scannés | — |
 | `--ping-only` | Ping sweep uniquement (liste des hôtes actifs) | — |
@@ -120,6 +126,14 @@ Seuls les hôtes ayant au moins un port ouvert sont affichés.
    - pas de réponse / timeout → **filtered** (probablement un pare-feu)
    > 💡 Sous Windows, une connexion refusée sur `localhost` met environ 2 s à échouer (l'OS réessaie le SYN). Avec un timeout court, les ports fermés apparaissent alors comme *filtered*. Utilisez `--timeout 3` pour distinguer les deux.
 4. Si le port est ouvert, on lit les premiers octets envoyés par le service (**banner grabbing**) ; pour HTTP, on envoie d'abord une requête `HEAD`.
+
+### Sortie colorée (`rich`)
+
+Avec `rich` installé et un terminal interactif, chaque hôte s'affiche dans un tableau, les états sont colorés (**open** en vert, **open\|filtered** en jaune, **closed** en rouge, **filtered** en gris) et une barre de progression indique le nombre de tests effectués et le temps restant ; elle disparaît à la fin du scan.
+
+Sans `rich`, avec `--no-color`, avec la variable [`NO_COLOR`](https://no-color.org) ou quand la sortie est redirigée (`> scan.txt`, `| grep`), le scanner affiche le même contenu en texte brut : les scripts qui lisent la sortie ne voient aucun code couleur.
+
+> 🔒 **Bannières hostiles.** Une bannière vient de la machine scannée, donc potentiellement d'un attaquant. Elle pourrait contenir des séquences d'échappement ANSI qui effacent l'écran, réécrivent des lignes déjà affichées pour masquer un port, ou changent le titre du terminal. Le scanner affiche ces caractères de contrôle sous forme visible (`[2J`) au lieu de les envoyer au terminal, et les données réseau ne sont jamais interprétées comme du balisage `rich` (`[link=...]`).
 
 ### Les trois types de scan (`-s`)
 
@@ -215,7 +229,7 @@ Les tests démarrent de faux services TCP et UDP locaux : aucun accès réseau e
 - [x] Scan SYN (half-open) avec Scapy — v0.4.0
 - [x] Scan UDP — v0.4.0
 - [x] Version `asyncio` et benchmark threads vs asyncio — v0.5.0
-- [ ] Sortie colorée (`rich`)
+- [x] Sortie colorée (`rich`) — v0.6.0
 - [ ] Image Docker
 
 Voir le [CHANGELOG](CHANGELOG.md) pour l'historique des versions.
