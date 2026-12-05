@@ -90,3 +90,32 @@ jobs:
         run: python benchmarks/bench_engines.py --ports 1-5000 --levels 100,1000,5000 --timeout 0.5 -o bench.md
       - name: Publish results
         run: cat bench.md >> "$GITHUB_STEP_SUMMARY"
+
+  docker:
+    # Construit l'image et la teste contre un vrai serveur web lancé sur le runner.
+    name: Image Docker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -t portscanner:ci .
+      - name: Version et utilisateur non root
+        run: |
+          docker run --rm portscanner:ci --version
+          test "$(docker run --rm --entrypoint id portscanner:ci -u)" = "1000"
+      - name: Scan connect (asyncio) d'un serveur web local
+        run: |
+          python3 -m http.server 8080 --bind 127.0.0.1 &
+          sleep 1
+          docker run --rm --network host portscanner:ci 127.0.0.1 -p 8080,9999 --timeout 1 -e asyncio | tee out.txt
+          grep -E "8080/tcp +open" out.txt
+      - name: Scan SYN en root (Scapy)
+        run: |
+          docker run --rm --network host --user root portscanner:ci 127.0.0.1 -s syn -p 8080,9999 --timeout 1 | tee syn.txt
+          grep -E "8080/tcp +open" syn.txt
+      - name: Ping sweep (ICMP sans root)
+        run: docker run --rm --network host portscanner:ci 127.0.0.1 --ping-only --discover-method icmp | grep "127.0.0.1"
+      - name: Export d'un rapport via un volume
+        run: |
+          docker run --rm --network host --user "$(id -u):$(id -g)" -v "$PWD:/data" portscanner:ci 127.0.0.1 -p 8080 -o rapport.json
+          python3 -c "import json; d = json.load(open('rapport.json')); assert d['hosts'][0]['open_ports'][0]['port'] == 8080; print('rapport OK')"
