@@ -2,6 +2,21 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [0.7.0] - 2026-12-05
+
+### Ajouté
+- **Image Docker** (`Dockerfile`) : construction en deux étapes sur `python:3.12-slim`, toutes les
+  options incluses (Scapy, rich, `ping`), exécution sous un utilisateur sans privilèges.
+  Le scan SYN s'obtient avec `--user root`.
+- Publication automatique sur GitHub Container Registry (`ghcr.io/imadatouani/portscanner`)
+  pour amd64 et arm64 à chaque tag de version.
+- CI : l'image est construite puis testée contre un vrai serveur web (scan connect asyncio,
+  scan SYN en root, ping sweep ICMP, export d'un rapport via un volume).
+- `ping` reçoit la capacité `cap_net_raw` dans l'image : le ping sweep sans root fonctionne aussi avec
+  `--network host`, où le réglage `ping_group_range` de l'hôte interdit souvent le ping non root.
+- Scan SYN sans droits dans un conteneur : le message indique `--user root` au lieu de `sudo`.
+- Actions tierces du workflow de publication épinglées par SHA ; Dependabot les met à jour.
+
 ## [0.6.0] - 2026-12-04
 
 ### Ajouté

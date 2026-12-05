@@ -43,6 +43,11 @@ def is_admin() -> bool:
     return os.geteuid() == 0
 
 
+def in_container() -> bool:
+    """Vrai sous Docker (fichier /.dockerenv) : il n'y a pas de sudo, il faut --user root."""
+    return os.path.exists("/.dockerenv")
+
+
 def check_requirements() -> None:
     """Vérifie que le scan SYN est possible, avec un message d'erreur utile sinon."""
     try:
@@ -52,11 +57,12 @@ def check_requirements() -> None:
             "Le scan SYN nécessite Scapy : pip install \"portscanner[syn]\" (ou pip install scapy)"
         ) from exc
     if not is_admin():
-        hint = (
-            "lancez le terminal en tant qu'administrateur (et installez Npcap : https://npcap.com)"
-            if os.name == "nt"
-            else "relancez avec sudo"
-        )
+        if os.name == "nt":
+            hint = "lancez le terminal en tant qu'administrateur (et installez Npcap : https://npcap.com)"
+        elif in_container():
+            hint = "relancez le conteneur avec --user root (docker run --user root ...)"
+        else:
+            hint = "relancez avec sudo"
         raise SynScanError(f"Le scan SYN forge des paquets bruts et exige des droits élevés : {hint}.")
 
 

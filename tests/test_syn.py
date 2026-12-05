@@ -75,6 +75,13 @@ class RequirementsTest(unittest.TestCase):
             with self.assertRaises(syn.SynScanError):
                 syn.check_requirements()
 
+    @unittest.skipUnless(HAS_SCAPY and sys.platform != "win32", "message propre à Linux/macOS")
+    def test_container_hint(self):
+        with mock.patch.object(syn, "is_admin", return_value=False), \
+             mock.patch.object(syn, "in_container", return_value=True):
+            with self.assertRaisesRegex(syn.SynScanError, "--user root"):
+                syn.check_requirements()
+
     def test_cli_reports_missing_requirements(self):
         with mock.patch.object(syn, "check_requirements", side_effect=syn.SynScanError("droits")):
             self.assertEqual(main(["127.0.0.1", "-s", "syn", "-p", "80"]), 2)

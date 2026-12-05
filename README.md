@@ -42,6 +42,12 @@ pip install -e ".[all]"     # tout
 
 Ou sans installation : `python -m portscanner ...`
 
+Ou avec Docker, sans rien installer d'autre (voir [Docker](#-docker)) :
+
+```bash
+docker run --rm -t ghcr.io/imadatouani/portscanner scanme.nmap.org -p 22,80
+```
+
 ## 🛠️ Utilisation
 
 ```bash
@@ -114,6 +120,42 @@ Seuls les hôtes ayant au moins un port ouvert sont affichés.
 | `-d, --discover` | Ping sweep avant le scan, seuls les hôtes actifs sont scannés | — |
 | `--ping-only` | Ping sweep uniquement (liste des hôtes actifs) | — |
 | `--discover-method` | `icmp`, `tcp` ou `icmp,tcp` | `icmp,tcp` |
+
+## 🐳 Docker
+
+L'image contient toutes les options (scan SYN avec Scapy, sortie colorée avec rich, `ping` pour la découverte d'hôtes) et s'exécute sous un **utilisateur sans privilèges**.
+
+```bash
+# Image publiée sur GitHub Container Registry (amd64 et arm64)
+docker pull ghcr.io/imadatouani/portscanner
+
+# Ou construite localement
+docker build -t portscanner .
+```
+
+```bash
+# -t : terminal interactif, pour les couleurs et la barre de progression
+docker run --rm -t portscanner scanme.nmap.org -p 22,80
+
+# Scanner le réseau local de la machine hôte (Linux) : --network host
+docker run --rm -t --network host portscanner 192.168.1.0/24 -d -p 22,80,443
+
+# Scan SYN : seul ce mode a besoin de root (capacité NET_RAW, accordée par défaut par Docker)
+docker run --rm -t --network host --user root portscanner 192.168.1.10 -s syn -p 1-1024
+
+# Récupérer le rapport : le répertoire de travail du conteneur est /data
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" portscanner 10.0.0.5 -p 1-1024 -o rapport.json
+```
+
+| Point | Explication |
+|---|---|
+| Image en deux étapes | La première étape construit les *wheels* ; l'image finale ne contient ni compilateur ni code source, seulement le paquet installé. |
+| Utilisateur `scanner` (uid 1000) | Un outil qui parle à des machines potentiellement hostiles (bannières) ne tourne pas en root sans raison. Le scan SYN, qui forge des paquets bruts, est le seul à demander `--user root`. |
+| `--network host` | Sans lui, le conteneur est dans son propre réseau virtuel : `127.0.0.1` désigne le conteneur, pas votre machine. Sous Docker Desktop (Windows/macOS), le mode host doit être activé dans les paramètres ; les cibles externes restent joignables sans lui. |
+| `ping` avec la capacité `cap_net_raw` | Sans root, `ping` dépend du réglage noyau `ping_group_range`. Docker l'ouvre dans le réseau du conteneur, mais avec `--network host` c'est celui de l'hôte qui s'applique, souvent fermé : le ping sweep ne trouverait rien. Le binaire `ping` reçoit donc cette seule capacité, comme sur les distributions Linux. |
+| `--user "$(id -u):$(id -g)"` avec `-v` | Le rapport écrit dans le volume appartient à votre utilisateur et non à l'uid 1000. |
+
+La CI construit l'image à chaque push et la teste contre un vrai serveur web : scan connect en asyncio, scan SYN en root, ping sweep et export d'un rapport via un volume. Chaque tag de version publie l'image sur `ghcr.io`.
 
 ## 🧠 Comment ça marche
 
@@ -230,7 +272,7 @@ Les tests démarrent de faux services TCP et UDP locaux : aucun accès réseau e
 - [x] Scan UDP — v0.4.0
 - [x] Version `asyncio` et benchmark threads vs asyncio — v0.5.0
 - [x] Sortie colorée (`rich`) — v0.6.0
-- [ ] Image Docker
+- [x] Image Docker — v0.7.0
 
 Voir le [CHANGELOG](CHANGELOG.md) pour l'historique des versions.
 

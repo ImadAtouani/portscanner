@@ -1,0 +1,7 @@
+# Met à jour les actions GitHub épinglées par SHA (docker.yml, ci.yml).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
