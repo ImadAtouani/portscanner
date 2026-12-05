@@ -12,6 +12,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
   pour amd64 et arm64 à chaque tag de version.
 - CI : l'image est construite puis testée contre un vrai serveur web (scan connect asyncio,
   scan SYN en root, ping sweep ICMP, export d'un rapport via un volume).
+- Scan SYN sans droits dans un conteneur : le message indique `--user root` au lieu de `sudo`.
+- Actions tierces du workflow de publication épinglées par SHA ; Dependabot les met à jour.
 
 ## [0.6.0] - 2026-12-04
 
