@@ -23,9 +23,16 @@ LABEL org.opencontainers.image.title="portscanner" \
       org.opencontainers.image.source="https://github.com/ImadAtouani/portscanner" \
       org.opencontainers.image.licenses="MIT"
 
-# ping : utilisé par la découverte d'hôtes ICMP (-d / --ping-only)
+# ping : utilisé par la découverte d'hôtes ICMP (-d / --ping-only).
+# Sans root, ping dépend du réglage noyau net.ipv4.ping_group_range : Docker l'ouvre dans le
+# réseau du conteneur, mais avec --network host c'est celui de l'hôte qui s'applique, souvent
+# fermé. On donne donc à ping la seule capacité CAP_NET_RAW (accordée par défaut par Docker),
+# comme le font les distributions, puis on retire l'outil setcap.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends iputils-ping \
+    && apt-get install -y --no-install-recommends iputils-ping libcap2-bin \
+    && setcap cap_net_raw+ep /usr/bin/ping \
+    && apt-get purge -y libcap2-bin \
+    && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /wheels /wheels

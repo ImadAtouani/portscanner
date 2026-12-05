@@ -152,6 +152,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" portscanner 10.0.0.5 
 | Image en deux étapes | La première étape construit les *wheels* ; l'image finale ne contient ni compilateur ni code source, seulement le paquet installé. |
 | Utilisateur `scanner` (uid 1000) | Un outil qui parle à des machines potentiellement hostiles (bannières) ne tourne pas en root sans raison. Le scan SYN, qui forge des paquets bruts, est le seul à demander `--user root`. |
 | `--network host` | Sans lui, le conteneur est dans son propre réseau virtuel : `127.0.0.1` désigne le conteneur, pas votre machine. Sous Docker Desktop (Windows/macOS), le mode host doit être activé dans les paramètres ; les cibles externes restent joignables sans lui. |
+| `ping` avec la capacité `cap_net_raw` | Sans root, `ping` dépend du réglage noyau `ping_group_range`. Docker l'ouvre dans le réseau du conteneur, mais avec `--network host` c'est celui de l'hôte qui s'applique, souvent fermé : le ping sweep ne trouverait rien. Le binaire `ping` reçoit donc cette seule capacité, comme sur les distributions Linux. |
 | `--user "$(id -u):$(id -g)"` avec `-v` | Le rapport écrit dans le volume appartient à votre utilisateur et non à l'uid 1000. |
 
 La CI construit l'image à chaque push et la teste contre un vrai serveur web : scan connect en asyncio, scan SYN en root, ping sweep et export d'un rapport via un volume. Chaque tag de version publie l'image sur `ghcr.io`.
