@@ -341,8 +341,14 @@ def scan_many(
         worker = udp_scan_port if scan_type == "udp" else scan_port
         jobs = ((ip, p, timeout, banner) for ip in reports for p in ports)
         with ThreadPoolExecutor(max_workers=threads) as pool:
-            for (ip, *_), res in _bounded_map(pool, worker, jobs, limit=threads * 4):
-                record(ip, res)
+            try:
+                for (ip, *_), res in _bounded_map(pool, worker, jobs, limit=threads * 4):
+                    record(ip, res)
+            except BaseException:
+                # Ctrl+C, ou arrêt demandé par l'application (exception levée dans on_result) :
+                # on abandonne les tests en attente au lieu de les laisser tous s'exécuter.
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
 
     duration = time.perf_counter() - start
     for report in reports.values():

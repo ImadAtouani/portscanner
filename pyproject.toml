@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "portscanner"
 version = "0.7.0"
-description = "Scanner de ports TCP/UDP (threads ou asyncio) : connect, SYN (Scapy), UDP, ping sweep"
+description = "Scanner de ports TCP/UDP (threads ou asyncio) : connect, SYN (Scapy), UDP, ping sweep, application de bureau"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -19,8 +19,14 @@ all = ["scapy>=2.5", "rich>=13"]
 [project.scripts]
 portscanner = "portscanner.cli:main"
 
+[project.gui-scripts]
+portscanner-app = "portscanner.app:main"
+
 [tool.setuptools]
 packages = ["portscanner"]
+
+[tool.setuptools.package-data]
+portscanner = ["assets/*"]
 
 [tool.ruff]
 line-length = 110

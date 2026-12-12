@@ -101,7 +101,6 @@ def export(reports: ScanReport | list[ScanReport], path: Path) -> None:
                                                            r.state, r.service, r.banner)])
     else:
         raise ValueError("Format d'export non supporté (utilisez .json ou .csv)")
-    print(f"Rapport exporté vers {path}")
 
 
 def export_hosts_up(found: list[tuple[str, str, str]], path: Path) -> None:
@@ -120,7 +119,6 @@ def export_hosts_up(found: list[tuple[str, str, str]], path: Path) -> None:
             writer.writerows([csv_safe(v) for v in row] for row in rows)
     else:
         raise ValueError("Format d'export non supporté (utilisez .json ou .csv)")
-    print(f"Rapport exporté vers {path}")
 
 
 def safe_console() -> None:
@@ -190,6 +188,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.output:
                 try:
                     export_hosts_up(found, args.output)
+                    print(f"Rapport exporté vers {args.output}")
                 except ValueError as exc:
                     out.error(str(exc))
                     return 2
@@ -238,6 +237,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.output:
         try:
             export(reports, args.output)
+            print(f"Rapport exporté vers {args.output}")
         except ValueError as exc:
             out.error(str(exc))
             return 2

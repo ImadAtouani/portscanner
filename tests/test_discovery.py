@@ -1,4 +1,5 @@
 import subprocess
+import time
 import unittest
 from unittest import mock
 
@@ -96,6 +97,21 @@ class DiscoverTest(unittest.TestCase):
         self.assertEqual(result, ["10.0.0.1", "10.0.0.3"])
         self.assertEqual(sorted(found), [("10.0.0.1", "tcp"), ("10.0.0.3", "icmp")])
         self.assertEqual(errors, ["host.invalid"])
+
+    def test_on_probe_counts_every_host_and_can_stop(self):
+        ticks = []
+        with mock.patch.object(discovery, "probe", return_value=None):
+            discover(["10.0.0.1", "10.0.0.2", "10.0.0.3"], on_probe=lambda: ticks.append(1))
+        self.assertEqual(len(ticks), 3)
+
+        def stop():
+            raise KeyboardInterrupt
+
+        slow = lambda *_: time.sleep(0.01)  # noqa: E731
+        with mock.patch.object(discovery, "probe", side_effect=slow) as probed, \
+             self.assertRaises(KeyboardInterrupt):
+            discover([f"10.0.{i // 250}.{i % 250 + 1}" for i in range(2000)], threads=2, on_probe=stop)
+        self.assertLess(probed.call_count, 2000)  # les hôtes en attente sont abandonnés
 
     def test_invalid_method(self):
         with self.assertRaises(ValueError):

@@ -97,10 +97,12 @@ def discover(
     tcp_ports: Iterable[int] = DEFAULT_TCP_PORTS,
     on_host: Callable[[str, str, str], None] | None = None,
     on_error: Callable[[str, str], None] | None = None,
+    on_probe: Callable[[], None] | None = None,
 ) -> list[str]:
     """Ping sweep parallèle. Renvoie les cibles actives, dans l'ordre d'origine.
 
-    `on_host(cible, ip, méthode)` est appelé dès qu'un hôte actif est trouvé.
+    `on_host(cible, ip, méthode)` est appelé dès qu'un hôte actif est trouvé,
+    `on_probe()` après chaque hôte testé, actif ou non (barre de progression).
     """
     methods = tuple(methods)
     unknown = set(methods) - set(METHODS)
@@ -124,12 +126,18 @@ def discover(
             pool.submit(probe, ip, timeout, methods, tcp_ports): (target, ip)
             for target, ip in resolved.items()
         }
-        for future in as_completed(futures):
-            target, ip = futures[future]
-            method = future.result()
-            if method:
-                alive.add(target)
-                if on_host:
-                    on_host(target, ip, method)
+        try:
+            for future in as_completed(futures):
+                target, ip = futures[future]
+                method = future.result()
+                if method:
+                    alive.add(target)
+                    if on_host:
+                        on_host(target, ip, method)
+                if on_probe:
+                    on_probe()
+        except BaseException:  # arrêt demandé : les hôtes pas encore testés sont abandonnés
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
 
     return [t for t in targets if t in alive]

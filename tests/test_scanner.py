@@ -1,6 +1,7 @@
 import json
 import socket
 import threading
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -148,6 +149,20 @@ class ScanManyTest(unittest.TestCase):
         report = scan_many(["127.0.0.1"], ports, threads=2, timeout=0.1, banner=False)[0]
         self.assertEqual(len(report.open_ports) + report.closed + report.filtered, len(ports))
         self.assertEqual([p.port for p in report.open_ports], [self.service.port])
+
+    def test_exception_in_callback_cancels_pending_jobs(self):
+        # L'application arrête un scan en levant une exception dans on_result
+        calls = []
+
+        def stop(_report, _result):
+            calls.append(1)
+            raise KeyboardInterrupt
+
+        start = time.monotonic()
+        with self.assertRaises(KeyboardInterrupt):
+            scan_many(["127.0.0.1"], range(1, 20001), threads=4, timeout=0.2, banner=False, on_result=stop)
+        self.assertEqual(len(calls), 1)
+        self.assertLess(time.monotonic() - start, 5)  # 20 000 tests auraient pris bien plus
 
 
 if __name__ == "__main__":
