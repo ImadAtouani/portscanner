@@ -91,7 +91,8 @@ class App:
 
     def rows(self) -> int:
         """Moins de lignes sur un écran de 768 pixels de haut, pour que la fenêtre tienne en entier."""
-        return ROWS if self.root.winfo_screenheight() >= self.px(900) else 8
+        # macOS annonce 72 dpi (échelle 0,75) mais les polices ne rétrécissent pas : seuil jamais réduit
+        return ROWS if self.root.winfo_screenheight() >= 900 * max(self.scale, 1) else 8
 
     # --- Construction de la fenêtre ---------------------------------------------------
 

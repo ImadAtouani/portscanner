@@ -157,8 +157,12 @@ class AppTest(unittest.TestCase):
         self.assertEqual(len(self.rows()), 1)
 
     def test_fits_on_a_small_screen(self):
-        with mock.patch.object(self.root, "winfo_screenheight", return_value=768):
-            self.assertEqual(self.app.rows(), 8)
+        for scale in (0.75, 1.0):  # 0,75 : macOS, qui annonce 72 dpi
+            self.app.scale = scale
+            with mock.patch.object(self.root, "winfo_screenheight", return_value=768):
+                self.assertEqual(self.app.rows(), 8)
+            with mock.patch.object(self.root, "winfo_screenheight", return_value=1080):
+                self.assertEqual(self.app.rows(), app.ROWS)
 
 
 class IsLocalTest(unittest.TestCase):
