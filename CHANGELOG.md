@@ -2,6 +2,27 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.0] - 2026-12-12
+
+### Ajouté
+- **Application de bureau** (`python -m portscanner.app`, ou `portscanner-app` une fois installé) :
+  cible, ports, délai, scan TCP connect ou UDP, découverte des hôtes actifs en option, bannières.
+  Le scan tourne dans un thread : la fenêtre reste utilisable, le tableau se remplit en direct
+  (trié par hôte puis par port) et une barre suit la progression.
+- Bouton **Arrêter** : les tests en attente sont abandonnés, les résultats déjà trouvés restent
+  affichés et exportables.
+- Export du rapport en JSON ou CSV depuis la fenêtre (mêmes formats que `-o`).
+- Confirmation demandée avant de scanner une cible hors du réseau local (adresse publique ou nom d'hôte).
+- **Exécutable Windows** `PortScanner.exe` construit par la CI avec PyInstaller, testé au démarrage,
+  et publié avec son empreinte SHA-256 à chaque tag de version.
+- 14 nouveaux tests (fenêtre, arrêt d'un scan, abandon des tâches en attente).
+
+### Modifié
+- `scan_many` et `discover` abandonnent les tâches en attente quand le scan est interrompu
+  (Ctrl+C dans le terminal, ou bouton « Arrêter »), au lieu de les laisser toutes s'exécuter.
+- `discover` accepte `on_probe`, appelé après chaque hôte testé (barre de progression).
+- `export` n'écrit plus rien dans la console : c'est la ligne de commande qui affiche le message.
+
 ## [0.7.0] - 2026-12-05
 
 ### Ajouté

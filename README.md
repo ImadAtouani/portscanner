@@ -4,7 +4,25 @@
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-Scanner de ports **TCP et UDP** écrit en Python (aucune dépendance obligatoire), avec deux moteurs au choix, **threads ou asyncio** : scan *connect*, scan **SYN half-open** avec Scapy, scan **UDP**, découverte d'hôtes, récupération de bannières et export JSON/CSV.
+Scanner de ports **TCP et UDP** écrit en Python (aucune dépendance obligatoire), avec deux moteurs au choix, **threads ou asyncio** : scan *connect*, scan **SYN half-open** avec Scapy, scan **UDP**, découverte d'hôtes, récupération de bannières et export JSON/CSV. Il existe en **application Windows** et en ligne de commande.
+
+![Fenêtre de PortScanner : scan des ports 1 à 10 000 de la machine locale, 7 ports ouverts dont un serveur web](docs/app.png)
+
+## 💻 Télécharger l'application (Windows)
+
+Téléchargez **PortScanner.exe** depuis la [dernière version](https://github.com/ImadAtouani/portscanner/releases/latest), puis lancez-le : rien à installer, pas besoin de Python.
+
+L'exécutable n'est pas signé : Windows SmartScreen peut afficher « Windows a protégé votre ordinateur ». Cliquez sur **Informations complémentaires**, puis **Exécuter quand même**. Il est construit par la CI de ce dépôt ; son empreinte SHA-256 est publiée avec chaque version :
+
+```powershell
+Get-FileHash PortScanner.exe
+```
+
+Dans la fenêtre : la cible (IP, nom d'hôte, réseau CIDR ou liste), les ports, le délai, puis **Scanner**. Le tableau se remplit en direct, trié par hôte et par port. On peut chercher d'abord les hôtes actifs, désactiver les bannières, passer en UDP, arrêter un scan en gardant les résultats déjà trouvés, et exporter le rapport en JSON ou en CSV. Avant de scanner une adresse qui n'est pas sur le réseau local, l'application demande si vous avez l'autorisation.
+
+Depuis les sources : `python -m portscanner.app` (Tkinter est fourni avec Python sous Windows et macOS ; sous Debian ou Ubuntu : `sudo apt install python3-tk`).
+
+### Ligne de commande
 
 ![Sortie colorée du scanner](docs/demo.svg)
 
@@ -12,6 +30,7 @@ Scanner de ports **TCP et UDP** écrit en Python (aucune dépendance obligatoire
 
 ## ✨ Fonctionnalités
 
+- **Application de bureau** (Tkinter) et `.exe` Windows construit par la CI
 - Scan TCP *connect* parallélisé, au choix avec un pool de threads (`ThreadPoolExecutor`) ou **asyncio**
 - **Benchmark threads vs asyncio** reproductible (durée, CPU, mémoire, threads)
 - **Scan SYN (half-open)** avec Scapy : plus rapide et plus discret (droits admin requis)
@@ -261,7 +280,7 @@ Un hôte qui ignore l'ICMP **et** filtre tous les ports testés sera considéré
 python -m unittest discover -s tests -v
 ```
 
-Les tests démarrent de faux services TCP et UDP locaux : aucun accès réseau externe nécessaire. Ils vérifient notamment que les moteurs `threads` et `asyncio` produisent exactement le même rapport. La logique du scan SYN est testée avec des paquets Scapy simulés ; le **vrai** scan SYN est exécuté en root dans un job dédié de la CI Linux.
+Les tests de la fenêtre pilotent la vraie application (scan, arrêt, export, confirmation hors réseau local) ; ils sont ignorés sans écran, donc sous Linux dans la CI. Les autres tests démarrent de faux services TCP et UDP locaux : aucun accès réseau externe nécessaire. Ils vérifient notamment que les moteurs `threads` et `asyncio` produisent exactement le même rapport. La logique du scan SYN est testée avec des paquets Scapy simulés ; le **vrai** scan SYN est exécuté en root dans un job dédié de la CI Linux.
 
 ## 🗺️ Roadmap
 
@@ -273,6 +292,7 @@ Les tests démarrent de faux services TCP et UDP locaux : aucun accès réseau e
 - [x] Version `asyncio` et benchmark threads vs asyncio — v0.5.0
 - [x] Sortie colorée (`rich`) — v0.6.0
 - [x] Image Docker — v0.7.0
+- [x] Application Windows (`.exe`) — v1.0.0
 
 Voir le [CHANGELOG](CHANGELOG.md) pour l'historique des versions.
 

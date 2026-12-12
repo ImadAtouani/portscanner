@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -21,8 +22,10 @@ jobs:
       - run: ruff check .
 
   test:
+    # Sous Linux, sans écran, les tests de la fenêtre sont ignorés : Windows et macOS les exécutent.
     name: Tests (${{ matrix.os }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -119,3 +122,81 @@ jobs:
         run: |
           docker run --rm --network host --user "$(id -u):$(id -g)" -v "$PWD:/data" portscanner:ci 127.0.0.1 -p 8080 -o rapport.json
           python3 -c "import json; d = json.load(open('rapport.json')); assert d['hosts'][0]['open_ports'][0]['port'] == 8080; print('rapport OK')"
+
+  exe:
+    name: Exécutable Windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install . pyinstaller==6.22.3
+      - name: Construction
+        run: >
+          pyinstaller --onefile --windowed --clean --name PortScanner
+          --icon portscanner/assets/icon.ico --add-data "portscanner/assets;portscanner/assets"
+          packaging/portscanner_app.py
+      - name: L'application démarre et reste ouverte
+        shell: pwsh
+        run: |
+          $app = Start-Process dist/PortScanner.exe -PassThru
+          Start-Sleep -Seconds 10
+          if ($app.HasExited) { throw "PortScanner.exe s'est arrêté (code $($app.ExitCode))" }
+          Stop-Process -Id $app.Id
+          "Taille : {0:N1} Mo" -f ((Get-Item dist/PortScanner.exe).Length / 1MB)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PortScanner-windows
+          path: dist/PortScanner.exe
+          if-no-files-found: error
+
+  release:
+    # Seulement pour un tag de version, et seulement si les tests et l'exécutable ont réussi.
+    if: startsWith(github.ref, 'refs/tags/v')
+    name: Publier la version
+    needs: [lint, test, minimal, exe]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PortScanner-windows
+      - name: Créer la release avec l'exécutable et son empreinte
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          sha256sum PortScanner.exe | tee PortScanner.exe.sha256
+          hash=$(cut -d' ' -f1 PortScanner.exe.sha256)
+          cat > notes.md <<NOTES
+          Scanner de ports TCP et UDP, maintenant aussi sous forme d'application Windows.
+
+          - Application de bureau : cible (IP, nom d'hôte ou réseau CIDR), ports, scan TCP connect ou UDP
+          - Découverte des hôtes actifs avant le scan, bannières des services, bouton pour arrêter
+          - Résultats triés en direct, export du rapport en JSON ou CSV
+          - Confirmation demandée avant de scanner une adresse hors du réseau local
+
+          La ligne de commande (scan SYN, moteur asyncio, sortie colorée) et l'image Docker \`ghcr.io/imadatouani/portscanner\` restent disponibles.
+
+          ## Installation
+
+          Téléchargez **PortScanner.exe** ci-dessous et lancez-le : rien à installer.
+
+          L'exécutable n'est pas signé : Windows SmartScreen peut afficher « Windows a protégé votre ordinateur ». Cliquez sur **Informations complémentaires**, puis **Exécuter quand même**. Il est construit par la CI de ce dépôt, à partir du code source de ce tag.
+
+          SHA-256 de PortScanner.exe :
+
+          \`\`\`
+          $hash
+          \`\`\`
+
+          Vérification sous PowerShell : \`Get-FileHash PortScanner.exe\`
+
+          ⚠️ Scannez uniquement vos machines, ou celles pour lesquelles vous avez une autorisation écrite.
+          NOTES
+          sed -i 's/^          //' notes.md
+          gh release create "$TAG" PortScanner.exe PortScanner.exe.sha256 \
+            --repo "$GITHUB_REPOSITORY" --title "PortScanner ${TAG#v}" --notes-file notes.md --verify-tag
