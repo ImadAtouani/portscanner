@@ -146,7 +146,7 @@ jobs:
           if ($app.HasExited) { throw "PortScanner.exe s'est arrêté (code $($app.ExitCode))" }
           Stop-Process -Id $app.Id
           "Taille : {0:N1} Mo" -f ((Get-Item dist/PortScanner.exe).Length / 1MB)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: PortScanner-windows
           path: dist/PortScanner.exe
